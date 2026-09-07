@@ -1,0 +1,92 @@
+{
+  "description": "SYNTHETIC placeholder invoices generated with PIL for pipeline/eval testing before swapping in real SROIE/CORD crops or scanned invoices. Donut/CORD is expected to extract line_items/subtotal/tax_total/grand_total reasonably well but vendor_name/invoice_number will likely score near-zero since CORD's schema has no such fields \u2014 that gap is exactly what the VLM fallback path (extraction/vlm_fallback.py) is for. See README known limitations.",
+  "examples": [
+    {
+      "image_path": "data/sample_invoices/example_001.png",
+      "expected": {
+        "vendor_name": "Acme Office Supplies",
+        "invoice_number": "INV-1001",
+        "invoice_date": "2026-07-14",
+        "subtotal": 136.5,
+        "tax_total": 10.92,
+        "grand_total": 147.42,
+        "line_items": [
+          {
+            "description": "Copy Paper Ream",
+            "quantity": 10,
+            "unit_price": 4.5,
+            "line_total": 45.0
+          },
+          {
+            "description": "Stapler",
+            "quantity": 2,
+            "unit_price": 12.0,
+            "line_total": 24.0
+          },
+          {
+            "description": "Ink Cartridge",
+            "quantity": 3,
+            "unit_price": 22.5,
+            "line_total": 67.5
+          }
+        ]
+      }
+    },
+    {
+      "image_path": "data/sample_invoices/example_002.png",
+      "expected": {
+        "vendor_name": "Northgate Hardware Co",
+        "invoice_number": "INV-2045",
+        "invoice_date": "2026-07-20",
+        "subtotal": 68.55,
+        "tax_total": 5.48,
+        "grand_total": 74.03,
+        "line_items": [
+          {
+            "description": "Hex Bolts M6",
+            "quantity": 50,
+            "unit_price": 0.2,
+            "line_total": 10.0
+          },
+          {
+            "description": "Safety Gloves",
+            "quantity": 5,
+            "unit_price": 6.75,
+            "line_total": 33.75
+          },
+          {
+            "description": "Duct Tape",
+            "quantity": 8,
+            "unit_price": 3.1,
+            "line_total": 24.8
+          }
+        ]
+      }
+    },
+    {
+      "image_path": "data/sample_invoices/example_003.png",
+      "expected": {
+        "vendor_name": "BlueRiver Catering",
+        "invoice_number": "INV-3312",
+        "invoice_date": "2026-08-02",
+        "subtotal": 142.0,
+        "tax_total": 11.36,
+        "grand_total": 153.36,
+        "line_items": [
+          {
+            "description": "Sandwich Platter",
+            "quantity": 4,
+            "unit_price": 28.0,
+            "line_total": 112.0
+          },
+          {
+            "description": "Coffee Urn",
+            "quantity": 2,
+            "unit_price": 15.0,
+            "line_total": 30.0
+          }
+        ]
+      }
+    }
+  ]
+}

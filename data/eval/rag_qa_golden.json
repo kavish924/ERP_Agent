@@ -1,0 +1,35 @@
+{
+  "description": "Hand-written policy Q&A pairs scoring Recall@K and citation correctness in evaluation/rag_eval.py, written against the 3 policy docs in data/policies/.",
+  "examples": [
+    {
+      "question": "What is the approval threshold for invoices under $500?",
+      "expected_source_doc": "Invoice Approval Thresholds Policy",
+      "expected_answer_contains": "auto-process"
+    },
+    {
+      "question": "What happens if an invoice has no purchase order number?",
+      "expected_source_doc": "Invoice Approval Thresholds Policy",
+      "expected_answer_contains": "human review"
+    },
+    {
+      "question": "What quantity variance is tolerated when matching an invoice to a PO?",
+      "expected_source_doc": "PO and GRN Exception Handling Policy",
+      "expected_answer_contains": "2%"
+    },
+    {
+      "question": "Can an under-receipt on a goods receipt be auto-approved?",
+      "expected_source_doc": "PO and GRN Exception Handling Policy",
+      "expected_answer_contains": "never"
+    },
+    {
+      "question": "How is a duplicate invoice defined?",
+      "expected_source_doc": "Duplicate Invoice Detection Policy",
+      "expected_answer_contains": "vendor"
+    },
+    {
+      "question": "What must happen when a duplicate invoice is detected?",
+      "expected_source_doc": "Duplicate Invoice Detection Policy",
+      "expected_answer_contains": "human review"
+    }
+  ]
+}

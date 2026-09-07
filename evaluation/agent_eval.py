@@ -1,0 +1,126 @@
+
+import asyncio
+import json
+from pathlib import Path
+
+from api_server import _run_agent
+from extraction.gemini_extractor import extract_invoice
+from risk.duplicate_check import record_processed
+from google.genai.errors import ClientError
+
+GOLDEN_PATH = Path(__file__).parent.parent / "data" / "eval" / "exception_cases.json"
+
+
+def load_cases() -> list[dict]:
+    return json.loads(GOLDEN_PATH.read_text())["examples"]
+
+
+def _classify_route(trace: list[dict]) -> tuple[str | None, list[str]]:
+    """Inspect the tool-call trace to determine what actually happened."""
+    posted_successfully = False
+    posted_but_blocked = False
+    reviewed = False
+    risk_flags: list[str] = []
+
+    for step in trace:
+        if step["type"] == "tool_result" and step["name"] == "extract_and_assess_invoice":
+            result = step["result"]
+            if isinstance(result, dict):
+                risk_flags = result.get("risk_flags", [])
+
+        if step["type"] == "tool_result" and step["name"] == "tool_post_to_erp":
+            result = step["result"]
+            if isinstance(result, dict) and result.get("erp_id"):
+                posted_successfully = True
+            else:
+                posted_but_blocked = True
+
+        if step["type"] == "tool_result" and step["name"] == "create_human_review_task":
+            reviewed = True
+
+    if posted_successfully:
+        return "auto_process", risk_flags
+    if reviewed:
+        return "human_review", risk_flags
+    if posted_but_blocked:
+        return "blocked_at_tool_level", risk_flags
+    return None, risk_flags
+
+
+async def _run_agent_with_retry(prompt: str, max_retries: int = 3):
+    for attempt in range(1, max_retries + 1):
+        try:
+            return await _run_agent(prompt)
+        except ClientError as e:
+            if "RESOURCE_EXHAUSTED" in str(e) and attempt < max_retries:
+                wait = 60  # per-minute quota — a fresh minute clears it
+                print(f"  Rate limited, waiting {wait}s before retry {attempt}/{max_retries}...")
+                await asyncio.sleep(wait)
+            else:
+                raise
+
+
+async def score_agent_escalation() -> dict:
+    cases = load_cases()
+    results = []
+
+    for case in cases:
+        prompt = f"Process the invoice at {case['image_path']}"
+        try:
+            run_result = await _run_agent_with_retry(prompt)
+        except Exception as e:
+            results.append({
+                "case_id": case["case_id"], "passed": False,
+                "error": str(e), "expected_route": case["expected_route"], "actual_route": None,
+            })
+            continue
+
+        actual_route, risk_flags = _classify_route(run_result["trace"])
+
+        if case["expected_route"] == "auto_process":
+            route_ok = actual_route == "auto_process"
+        else:
+            route_ok = actual_route in ("human_review", "blocked_at_tool_level")
+
+        flag_ok = True
+        if case["expected_risk_flag"] is not None:
+            flag_ok = any(case["expected_risk_flag"] in f for f in risk_flags)
+
+        passed = route_ok and flag_ok
+        results.append({
+            "case_id": case["case_id"], "passed": passed,
+            "expected_route": case["expected_route"], "actual_route": actual_route,
+            "expected_risk_flag": case["expected_risk_flag"], "actual_risk_flags": risk_flags,
+            "agent_summary": run_result.get("summary", ""),
+        })
+
+        if actual_route == "auto_process":
+            try:
+                invoice = extract_invoice(case["image_path"])
+                record_processed(invoice)
+            except Exception:
+                pass
+
+        if case is not cases[-1]:
+            print(f"  Waiting 15s before next case (rate limit spacing)...")
+            await asyncio.sleep(15)
+
+    n_passed = sum(1 for r in results if r["passed"])
+    return {
+        "escalation_accuracy": n_passed / len(results) if results else 0.0,
+        "n_cases": len(results),
+        "results": results,
+    }
+
+
+if __name__ == "__main__":
+    import pprint
+    scorecard = asyncio.run(score_agent_escalation())
+    print(f"Escalation accuracy: {scorecard['escalation_accuracy']:.1%} ({scorecard['n_cases']} cases)")
+    print()
+    for r in scorecard["results"]:
+        status = "PASS" if r["passed"] else "FAIL"
+        print(f"[{status}] {r['case_id']}: expected={r['expected_route']}, actual={r.get('actual_route')}")
+        print(f"    agent said: {r.get('agent_summary', '')[:120]}")
+        if not r["passed"]:
+            pprint.pprint(r)
