@@ -6,6 +6,8 @@ import os
 from dotenv import load_dotenv
 from google import genai
 
+from settings import gemini_model_id
+
 from .schema import ExtractedInvoice, InvoiceLine
 from .utils import hash_file
 
@@ -48,16 +50,28 @@ def _clean_json(raw: str) -> str:
     return cleaned.strip()
 
 
+_MIME_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
+
+
+def _to_float(value) -> float:
+    """A missing or unreadable total becomes 0.0, which the validators reject."""
+    try:
+        return float(value) if value is not None else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def extract_invoice(image_path: str) -> ExtractedInvoice:
     client = _get_client()
 
     with open(image_path, "rb") as f:
         image_bytes = f.read()
+    mime_type = _MIME_TYPES.get(os.path.splitext(image_path)[1].lower(), "image/png")
 
     response = client.models.generate_content(
-        model=os.environ.get("GEMINI_MODEL_ID", "gemini-2.5-flash"),
+        model=gemini_model_id(),
         contents=[
-            {"inline_data": {"mime_type": "image/png", "data": image_bytes}},
+            {"inline_data": {"mime_type": mime_type, "data": image_bytes}},
             EXTRACTION_PROMPT,
         ],
     )
@@ -80,16 +94,13 @@ def extract_invoice(image_path: str) -> ExtractedInvoice:
         except (TypeError, ValueError):
             continue
 
-    subtotal = round(sum(li.line_total for li in line_items), 2) if line_items else float(parsed.get("subtotal") or 0)
-    parsed_grand_total = float(parsed.get("grand_total") or 0)
-    parsed_tax_total = float(parsed.get("tax_total") or 0)
+    # Keep the totals exactly as printed on the invoice. They must NOT be derived from
+    # the line items (or from each other): validation/validators.py checks that the
+    # printed figures agree, and deriving them here would make that check always pass.
+    subtotal = _to_float(parsed.get("subtotal"))
+    tax_total = _to_float(parsed.get("tax_total"))
+    grand_total = _to_float(parsed.get("grand_total"))
 
-    if parsed_grand_total > 0:
-        grand_total = parsed_grand_total
-        tax_total = round(grand_total - subtotal, 2)
-    else:
-        tax_total = parsed_tax_total
-        grand_total = round(subtotal + tax_total, 2)
     return ExtractedInvoice(
         vendor_name=parsed.get("vendor_name") or "",
         invoice_number=parsed.get("invoice_number") or "",
@@ -99,7 +110,7 @@ def extract_invoice(image_path: str) -> ExtractedInvoice:
         tax_total=tax_total,
         grand_total=grand_total,
         line_items=line_items,
-        extraction_model=os.environ.get("GEMINI_MODEL_ID", "gemini-2.5-flash"),
+        extraction_model=gemini_model_id(),
         field_confidences={"vendor_name": 0.9, "invoice_number": 0.9, "po_number": 0.85},
         source_document_hash=hash_file(image_path),
     )

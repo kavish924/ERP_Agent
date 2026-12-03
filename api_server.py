@@ -1,9 +1,11 @@
+import os
+import secrets
 import shutil
 import uuid
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
@@ -14,19 +16,28 @@ load_dotenv()
 
 from agents.adk_agent import root_agent
 from rag.policy_qa import answer_policy_question
-from review.review_queue import get_pending_tasks, update_task_status
+from review.review_queue import ReviewError, approve_task, get_pending_tasks, reject_task
 
 app = FastAPI(title="Invoice-to-ERP Agent API")
 
+def _allowed_origins() -> list[str]:
+    """ALLOWED_ORIGINS in .env: comma-separated frontend URLs, e.g. your Vercel domain.
+    Defaults to the local dev server."""
+    raw = os.environ.get("ALLOWED_ORIGINS", "http://localhost:3000")
+    return [o.strip().rstrip("/") for o in raw.split(",") if o.strip()]
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_allowed_origins(),
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", "X-Reviewer-Key"],
 )
 
 APP_NAME = "invoice_agent_app"
-UPLOAD_DIR = Path("data/uploads")
+# Absolute, so it matches the folder the agent tools allow (agents/adk_tools.py)
+# whichever directory the server is started from.
+UPLOAD_DIR = Path(__file__).resolve().parent / "data" / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 session_service = InMemorySessionService()
@@ -64,9 +75,22 @@ async def _run_agent(prompt: str) -> dict:
     return {"summary": final_text, "trace": trace}
 
 
+ALLOWED_UPLOAD_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
+
+
+def _safe_upload_path(client_filename: str | None) -> Path:
+    """Never use the client's filename as a path: it could contain '../' and overwrite
+    files anywhere the server can write. Only its extension is kept, and only if it is
+    an allowed image type; the name itself is a fresh UUID, so uploads can't collide."""
+    suffix = Path(client_filename or "").suffix.lower()
+    if suffix not in ALLOWED_UPLOAD_SUFFIXES:
+        raise HTTPException(400, f"Unsupported file type '{suffix or 'none'}'. Upload a PNG, JPEG or WebP image.")
+    return UPLOAD_DIR / f"{uuid.uuid4().hex}{suffix}"
+
+
 @app.post("/api/process-invoice")
 async def process_invoice(file: UploadFile = File(...)):
-    dest_path = UPLOAD_DIR / file.filename
+    dest_path = _safe_upload_path(file.filename)
     with open(dest_path, "wb") as f:
         shutil.copyfileobj(file.file, f)
 
@@ -84,8 +108,30 @@ def ask_policy(payload: PolicyQuestion):
     return {"answer": result.answer, "citations": result.citations}
 
 
+def _reviewer_keys() -> dict[str, str]:
+    """REVIEWER_KEYS in .env: comma-separated name:key pairs, e.g. "alice:k1,bob:k2"."""
+    keys = {}
+    for pair in os.environ.get("REVIEWER_KEYS", "").split(","):
+        name, sep, key = pair.strip().partition(":")
+        if sep and name.strip() and key.strip():
+            keys[key.strip()] = name.strip()
+    return keys
+
+
+def require_reviewer(x_reviewer_key: str | None = Header(default=None)) -> str:
+    """Returns the reviewer's name. Fails closed: with no keys configured, nobody can review."""
+    keys = _reviewer_keys()
+    if not keys:
+        raise HTTPException(503, "Review is disabled: set REVIEWER_KEYS in the server's .env")
+    if x_reviewer_key:
+        for key, name in keys.items():
+            if secrets.compare_digest(x_reviewer_key.encode(), key.encode()):
+                return name
+    raise HTTPException(401, "Missing or invalid reviewer key")
+
+
 @app.get("/api/review-queue")
-def review_queue():
+def review_queue(reviewer: str = Depends(require_reviewer)):
     return get_pending_tasks()
 
 
@@ -94,17 +140,19 @@ class ReviewAction(BaseModel):
 
 
 @app.post("/api/review-queue/approve")
-def approve(payload: ReviewAction):
-    if not update_task_status(payload.task_id, "approved"):
-        raise HTTPException(404, "Task not found")
-    return {"status": "approved"}
+def approve(payload: ReviewAction, reviewer: str = Depends(require_reviewer)):
+    try:
+        return approve_task(payload.task_id, reviewer)
+    except ReviewError as e:
+        raise HTTPException(e.status, str(e))
 
 
 @app.post("/api/review-queue/reject")
-def reject(payload: ReviewAction):
-    if not update_task_status(payload.task_id, "rejected"):
-        raise HTTPException(404, "Task not found")
-    return {"status": "rejected"}
+def reject(payload: ReviewAction, reviewer: str = Depends(require_reviewer)):
+    try:
+        return reject_task(payload.task_id, reviewer)
+    except ReviewError as e:
+        raise HTTPException(e.status, str(e))
 
 
 @app.get("/api/health")

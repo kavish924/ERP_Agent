@@ -89,3 +89,15 @@ def test_price_over_tolerance_fails():
     result = match_invoice(invoice)
     assert not result.matched
     assert any("unit price" in m for m in result.mismatches)
+
+def test_blank_line_description_does_not_match_any_po_line():
+    """'' is a substring of every string, so a blank line used to match the first PO line."""
+    invoice = ExtractedInvoice(
+        vendor_name="Acme Office Supplies", invoice_number="INV-BLANK", po_number="PO-1001",
+        subtotal=45.0, tax_total=0.0, grand_total=45.0,
+        line_items=[InvoiceLine(description="  ", quantity=10, unit_price=4.5, line_total=45.0)],
+        extraction_model="test", source_document_hash="hash-blank",
+    )
+    result = match_invoice(invoice)
+    assert not result.matched
+    assert any("has no matching PO line" in m for m in result.mismatches)

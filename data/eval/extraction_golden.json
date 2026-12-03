@@ -1,5 +1,5 @@
 {
-  "description": "SYNTHETIC placeholder invoices generated with PIL for pipeline/eval testing before swapping in real SROIE/CORD crops or scanned invoices. Donut/CORD is expected to extract line_items/subtotal/tax_total/grand_total reasonably well but vendor_name/invoice_number will likely score near-zero since CORD's schema has no such fields \u2014 that gap is exactly what the VLM fallback path (extraction/vlm_fallback.py) is for. See README known limitations.",
+  "description": "Synthetic invoices generated with PIL, with the values each one should extract to. Scored by evaluation/extraction_eval.py against the Gemini extractor (extraction/gemini_extractor.py): per-field accuracy for vendor, invoice number, date and totals, plus line-item precision/recall/F1.",
   "examples": [
     {
       "image_path": "data/sample_invoices/example_001.png",

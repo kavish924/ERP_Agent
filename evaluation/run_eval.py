@@ -1,5 +1,5 @@
+import asyncio
 
-# pyrefly: ignore [missing-import]
 from .extraction_eval import score_extraction
 from .rag_eval import score_rag
 from .agent_eval import score_agent_escalation
@@ -9,7 +9,7 @@ def run_all() -> dict:
     scorecard = {
         "extraction": score_extraction(),
         "rag": score_rag(),
-        "agent_escalation": score_agent_escalation(),
+        "agent_escalation": asyncio.run(score_agent_escalation()),
     }
     return scorecard
 

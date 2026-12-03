@@ -42,9 +42,13 @@ def match_invoice(invoice: ExtractedInvoice) -> MatchResult:
 
 def _find_matching_po_line(inv_line, remaining_po_lines):
     inv_desc = inv_line.description.strip().lower()
+    if not inv_desc:
+        # An empty string is "in" every string, so without this a blank line would match
+        # whichever PO line came first.
+        return None
     for po_line in remaining_po_lines:
         po_desc = po_line.description.strip().lower()
-        if inv_desc in po_desc or po_desc in inv_desc:
+        if po_desc and (inv_desc in po_desc or po_desc in inv_desc):
             return po_line
     return None
 

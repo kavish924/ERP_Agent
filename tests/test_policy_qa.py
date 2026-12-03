@@ -2,6 +2,17 @@ from rag import policy_qa
 from rag.retriever import PolicyChunk
 
 
+class _FakeGeminiClient:
+    """Stands in for google.genai.Client: client.models.generate_content(...).text"""
+
+    def __init__(self, text):
+        self.models = self
+        self._text = text
+
+    def generate_content(self, model, contents):
+        return type("Response", (), {"text": self._text})()
+
+
 def _chunk(doc_title, heading, text, score):
     return PolicyChunk(
         chunk_id=f"{doc_title}::{heading}", text=text, doc_title=doc_title,
@@ -29,7 +40,7 @@ def test_refuses_when_nothing_clears_threshold(monkeypatch):
 
     def fail_if_called(*args, **kwargs):
         raise AssertionError("LLM should never be called when nothing clears the relevance threshold")
-    monkeypatch.setattr(policy_qa, "OpenAI", fail_if_called)
+    monkeypatch.setattr(policy_qa, "_get_client", fail_if_called)
 
     result = policy_qa.answer_policy_question("what is the office dress code policy")
     assert result.answer == "No policy found for this question."
@@ -42,8 +53,8 @@ def test_answers_and_cites_when_relevant_chunks_found(monkeypatch):
     monkeypatch.setattr(policy_qa, "retrieve", lambda question, top_k=5: relevant_chunks)
     monkeypatch.setattr(policy_qa, "rerank", lambda question, chunks, top_k=3: relevant_chunks)
     monkeypatch.setattr(
-        policy_qa, "_generate_local",
-        lambda prompt, max_new_tokens=200: "No-PO invoices must always be routed to human review.",
+        policy_qa, "_get_client",
+        lambda: _FakeGeminiClient("No-PO invoices must always be routed to human review."),
     )
 
     result = policy_qa.answer_policy_question("what happens with no PO invoices")

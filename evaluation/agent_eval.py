@@ -1,12 +1,16 @@
 
 import asyncio
 import json
+import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
-from api_server import _run_agent
-from extraction.gemini_extractor import extract_invoice
-from risk.duplicate_check import record_processed
 from google.genai.errors import ClientError
+
+from api_server import _run_agent
+from erp import mock_erp
+from review import review_queue
+from risk import duplicate_check
 
 GOLDEN_PATH = Path(__file__).parent.parent / "data" / "eval" / "exception_cases.json"
 
@@ -60,7 +64,34 @@ async def _run_agent_with_retry(prompt: str, max_retries: int = 3):
                 raise
 
 
+@contextmanager
+def _isolated_state():
+    """Each eval run gets its own empty duplicate ledger, review queue and ERP store.
+    Without this, the run's own clean_happy_path post stays in data/processed_invoices.json
+    and the next run flags that same invoice as a duplicate, and eval runs would also
+    leave test tasks and postings in the real app's data."""
+    targets = [
+        (duplicate_check, "PROCESSED_INVOICES_PATH", "processed_invoices.json"),
+        (review_queue, "REVIEW_TASKS_PATH", "review_tasks.json"),
+        (mock_erp, "POSTED_INVOICES_PATH", "erp_posted_invoices.json"),
+    ]
+    originals = [(module, attr, getattr(module, attr)) for module, attr, _ in targets]
+    with tempfile.TemporaryDirectory(prefix="agent_eval_") as tmp:
+        for module, attr, filename in targets:
+            setattr(module, attr, Path(tmp) / filename)
+        try:
+            yield
+        finally:
+            for module, attr, original in originals:
+                setattr(module, attr, original)
+
+
 async def score_agent_escalation() -> dict:
+    with _isolated_state():
+        return await _score_cases()
+
+
+async def _score_cases() -> dict:
     cases = load_cases()
     results = []
 
@@ -94,12 +125,8 @@ async def score_agent_escalation() -> dict:
             "agent_summary": run_result.get("summary", ""),
         })
 
-        if actual_route == "auto_process":
-            try:
-                invoice = extract_invoice(case["image_path"])
-                record_processed(invoice)
-            except Exception:
-                pass
+        # No manual record_processed here: tool_post_to_erp already records every
+        # successful post, which is what makes the later duplicate_invoice case work.
 
         if case is not cases[-1]:
             print(f"  Waiting 15s before next case (rate limit spacing)...")
