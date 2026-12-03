@@ -32,6 +32,7 @@ def create_review_task(invoice, reason: str) -> str:
         "task_id": task_id,
         "vendor_name": invoice.vendor_name,
         "invoice_number": invoice.invoice_number,
+        "po_number": getattr(invoice, "po_number", None),
         "grand_total": invoice.grand_total,
         "reason": reason,
         "status": "pending",

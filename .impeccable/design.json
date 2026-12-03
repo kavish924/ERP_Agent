@@ -1,0 +1,517 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-03T06:50:24.130Z",
+  "title": "Design System: Invoice-to-ERP Agent",
+  "extensions": {
+    "colorMeta": {
+      "manila": {
+        "role": "secondary",
+        "displayName": "Folder Manila",
+        "canonical": "oklch(83.1% 0.097 87)",
+        "tonalRamp": [
+          "#130900",
+          "#322200",
+          "#543e00",
+          "#795d09",
+          "#9b7e36",
+          "#bba269",
+          "#dbc79b",
+          "#fcedcd"
+        ]
+      },
+      "manila-light": {
+        "role": "secondary",
+        "displayName": "Slip Manila",
+        "canonical": "oklch(93.0% 0.059 90)",
+        "tonalRamp": [
+          "#100b01",
+          "#2c240e",
+          "#4c4123",
+          "#6e6039",
+          "#908159",
+          "#b1a483",
+          "#d3c9ae",
+          "#f5eedb"
+        ]
+      },
+      "manila-tab": {
+        "role": "secondary",
+        "displayName": "Tab Manila",
+        "canonical": "oklch(87.7% 0.080 87)",
+        "tonalRamp": [
+          "#120a00",
+          "#302302",
+          "#513f12",
+          "#755e26",
+          "#977f48",
+          "#b7a375",
+          "#d7c8a4",
+          "#f9eed3"
+        ]
+      },
+      "stock": {
+        "role": "neutral",
+        "displayName": "Stock",
+        "canonical": "oklch(95.3% 0.016 86)",
+        "tonalRamp": [
+          "#0c0b08",
+          "#272520",
+          "#45423a",
+          "#656157",
+          "#868278",
+          "#a8a59c",
+          "#ccc9c2",
+          "#f0eee9"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "oklch(100.0% 0.000 89)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Office Ink",
+        "canonical": "oklch(26.6% 0.016 67)",
+        "tonalRamp": [
+          "#0d0b08",
+          "#292420",
+          "#47413a",
+          "#686058",
+          "#898178",
+          "#aba49c",
+          "#cec8c2",
+          "#f2eee9"
+        ]
+      },
+      "ink-soft": {
+        "role": "neutral",
+        "displayName": "Faded Ink",
+        "canonical": "oklch(42.9% 0.031 72)",
+        "tonalRamp": [
+          "#0f0a05",
+          "#2b241b",
+          "#4a4033",
+          "#6c5f4e",
+          "#8e806f",
+          "#afa394",
+          "#d1c7bc",
+          "#f4ede4"
+        ]
+      },
+      "ink-muted": {
+        "role": "neutral",
+        "displayName": "Pencil Grey",
+        "canonical": "oklch(49.0% 0.030 72)",
+        "tonalRamp": [
+          "#0f0a05",
+          "#2b241b",
+          "#4a4034",
+          "#6c5f4f",
+          "#8e806f",
+          "#afa395",
+          "#d1c7bc",
+          "#f4ede5"
+        ]
+      },
+      "rule": {
+        "role": "neutral",
+        "displayName": "Sheet Rule",
+        "canonical": "oklch(85.1% 0.032 84)",
+        "tonalRamp": [
+          "#0e0b05",
+          "#2a241a",
+          "#494132",
+          "#6a604d",
+          "#8b816d",
+          "#ada493",
+          "#cfc8ba",
+          "#f3eee4"
+        ]
+      },
+      "rule-slip": {
+        "role": "neutral",
+        "displayName": "Slip Rule",
+        "canonical": "oklch(77.0% 0.078 88)",
+        "tonalRamp": [
+          "#110a00",
+          "#2f2303",
+          "#504013",
+          "#745e27",
+          "#968049",
+          "#b6a376",
+          "#d7c8a4",
+          "#f8eed4"
+        ]
+      },
+      "blue": {
+        "role": "primary",
+        "displayName": "Ballpoint Blue",
+        "canonical": "oklch(43.8% 0.202 266)",
+        "tonalRamp": [
+          "#010231",
+          "#091963",
+          "#193499",
+          "#2c51d2",
+          "#4a76f9",
+          "#749fff",
+          "#a2c7ff",
+          "#d2eeff"
+        ]
+      },
+      "blue-deep": {
+        "role": "primary",
+        "displayName": "Pressed Ballpoint",
+        "canonical": "oklch(35.9% 0.160 266)",
+        "tonalRamp": [
+          "#020629",
+          "#0e1e56",
+          "#223a87",
+          "#3758bb",
+          "#567be2",
+          "#7fa2f8",
+          "#aac8ff",
+          "#d8eeff"
+        ]
+      },
+      "red": {
+        "role": "tertiary",
+        "displayName": "Stamp Red",
+        "canonical": "oklch(55.0% 0.189 27)",
+        "tonalRamp": [
+          "#250000",
+          "#510000",
+          "#810005",
+          "#b41718",
+          "#dd463d",
+          "#f77a6d",
+          "#ffaa9d",
+          "#ffd9cf"
+        ]
+      },
+      "red-wash": {
+        "role": "tertiary",
+        "displayName": "Red Wash",
+        "canonical": "oklch(93.4% 0.027 26)",
+        "tonalRamp": [
+          "#100908",
+          "#2d2221",
+          "#4d3e3c",
+          "#705c59",
+          "#927d7a",
+          "#b3a09e",
+          "#d4c5c3",
+          "#f7ecea"
+        ]
+      },
+      "green": {
+        "role": "tertiary",
+        "displayName": "Posted Green",
+        "canonical": "oklch(52.9% 0.106 154)",
+        "tonalRamp": [
+          "#001103",
+          "#002e15",
+          "#0c4f2c",
+          "#217245",
+          "#489565",
+          "#78b68d",
+          "#a7d7b6",
+          "#d6f9e0"
+        ]
+      },
+      "green-wash": {
+        "role": "tertiary",
+        "displayName": "Green Wash",
+        "canonical": "oklch(94.2% 0.020 154)",
+        "tonalRamp": [
+          "#080c09",
+          "#202722",
+          "#3b453e",
+          "#59655c",
+          "#79867d",
+          "#9da8a1",
+          "#c3ccc5",
+          "#eaf0ec"
+        ]
+      },
+      "ochre": {
+        "role": "tertiary",
+        "displayName": "Ledger Ochre",
+        "canonical": "oklch(49.6% 0.109 67)",
+        "tonalRamp": [
+          "#180600",
+          "#3b1d00",
+          "#613700",
+          "#895300",
+          "#ad7531",
+          "#cb9a66",
+          "#e8c198",
+          "#ffe9cb"
+        ]
+      },
+      "ochre-wash": {
+        "role": "tertiary",
+        "displayName": "Ochre Wash",
+        "canonical": "oklch(93.0% 0.043 83)",
+        "tonalRamp": [
+          "#0f0a03",
+          "#2c2415",
+          "#4b402c",
+          "#6d5f45",
+          "#8f8065",
+          "#b0a48c",
+          "#d2c8b5",
+          "#f5eee0"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "brand": {
+        "displayName": "Brand",
+        "purpose": "Product name in the header bar, once."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Section heads, narrowed to width 80%."
+      },
+      "headline-memo": {
+        "displayName": "Headline memo",
+        "purpose": "Policy question restated atop the answer memo."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "ID plate values and line-table caption."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Default text, buttons, tabs."
+      },
+      "body-small": {
+        "displayName": "Body small",
+        "purpose": "Stations, table cells, samples, notices."
+      },
+      "body-long": {
+        "displayName": "Body long",
+        "purpose": "Policy answers, max 68ch."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Plate terms and column heads, sentence case."
+      },
+      "stamp": {
+        "displayName": "Stamp",
+        "purpose": "Stamp verdicts in capitals, width 70%."
+      },
+      "hand": {
+        "displayName": "Hand",
+        "purpose": "Handwritten station initials in ink only."
+      }
+    },
+    "shadows": [
+      {
+        "name": "selected-sheet",
+        "value": "0 2px 6px rgba(31, 63, 191, 0.18)",
+        "purpose": "The chosen sample only, with its blue border. State, not decoration."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "The one easing for the slip moment."
+      },
+      {
+        "name": "initial-write",
+        "value": "420ms clip-path inset reveal, left to right, delay i * 130ms",
+        "purpose": "Each station mark written on in sequence."
+      },
+      {
+        "name": "stamp-land",
+        "value": "320ms scale 1.35 to 1 with fade, delay last * 130ms + 200ms",
+        "purpose": "The stamp lands after the last station."
+      },
+      {
+        "name": "button-state",
+        "value": "background-color 120ms",
+        "purpose": "Blue button hover."
+      },
+      {
+        "name": "transit-pulse",
+        "value": "opacity pulse 1.1s ease-in-out infinite",
+        "purpose": "Ink dot while an invoice is in transit."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "animations 1ms, no delay",
+        "purpose": "prefers-reduced-motion shows the end state at once."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "stack",
+        "value": "860px"
+      },
+      {
+        "name": "two-column",
+        "value": "1280px"
+      },
+      {
+        "name": "max-page",
+        "value": "1600px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Ballpoint-blue press; Process invoice, Ask, Approve.",
+      "html": "<button class=\"ds-btn\">Process invoice</button>",
+      "css": ".ds-btn { font-family: var(--font-archivo), Archivo, system-ui, sans-serif; font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; gap: 8px; border: 1.5px solid var(--blue); border-radius: 4px; background: var(--blue); color: #fff; font-weight: 700; font-size: 15px; padding: 11px 16px; cursor: pointer; transition: background-color 120ms; } .ds-btn:hover { background: var(--blue-deep); border-color: var(--blue-deep); } .ds-btn:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; } .ds-btn:disabled { opacity: 0.55; cursor: not-allowed; }"
+    },
+    {
+      "name": "Quiet Button",
+      "kind": "button",
+      "refersTo": "button-quiet",
+      "description": "Secondary decision beside a primary, such as Reject.",
+      "html": "<button class=\"ds-btn-quiet\">Reject</button>",
+      "css": ".ds-btn-quiet { font-family: var(--font-archivo), Archivo, system-ui, sans-serif; font-variant-numeric: tabular-nums; border: 1.5px solid var(--blue); border-radius: 4px; background: var(--paper); color: var(--blue); font-weight: 700; font-size: 14px; padding: 6px 12px; cursor: pointer; transition: background-color 120ms; } .ds-btn-quiet:hover { background: #eef1fb; color: var(--blue-deep); border-color: var(--blue-deep); } .ds-btn-quiet:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }"
+    },
+    {
+      "name": "Field",
+      "kind": "input",
+      "refersTo": "field",
+      "description": "White sheet field with blue caret and focus.",
+      "html": "<input class=\"ds-field\" placeholder=\"What needs AP Manager approval?\">",
+      "css": ".ds-field { font-family: var(--font-archivo), Archivo, system-ui, sans-serif; font-variant-numeric: tabular-nums; width: 100%; background: var(--paper); color: var(--ink); border: 1.5px solid var(--rule); border-radius: 4px; padding: 10px 12px; font-size: 15px; caret-color: var(--blue); } .ds-field::placeholder { color: var(--ink-muted); } .ds-field:hover { border-color: var(--rule-slip); } .ds-field:focus-visible { border-color: var(--blue); outline: 1px solid var(--blue); outline-offset: 0; }"
+    },
+    {
+      "name": "Header Bar",
+      "kind": "nav",
+      "refersTo": "header-bar",
+      "description": "Manila folder bar with ink rule, tabs and a count badge.",
+      "html": "<header class=\"ds-bar\"><b class=\"ds-brand\">Invoice-to-ERP Agent</b><button class=\"ds-tab\" aria-selected=\"true\">Process invoice</button><button class=\"ds-tab\">Ask policy</button><button class=\"ds-tab\">Review queue <span class=\"ds-count\">3</span></button></header>",
+      "css": ".ds-bar { font-family: var(--font-archivo), Archivo, system-ui, sans-serif; font-variant-numeric: tabular-nums; background: var(--manila); color: var(--ink); border-bottom: 2px solid var(--ink); display: flex; align-items: stretch; gap: 2px; padding: 0 32px; min-height: 64px; } .ds-brand { display: flex; align-items: center; font-stretch: 75%; font-weight: 800; font-size: 22px; letter-spacing: -0.01em; margin-right: 30px; } .ds-tab { display: flex; align-items: center; gap: 8px; padding: 0 18px; border: 0; border-bottom: 4px solid transparent; background: none; font: inherit; font-weight: 600; font-size: 15px; color: var(--ink); cursor: pointer; } .ds-tab:hover { background: var(--manila-tab); } .ds-tab[aria-selected=\"true\"] { border-bottom-color: var(--ink); background: var(--manila-tab); } .ds-tab:focus-visible { outline: 2px solid var(--blue); outline-offset: -4px; } .ds-count { min-width: 22px; padding: 1px 6px; border-radius: 11px; background: var(--ink); color: var(--manila); font-size: 12px; font-weight: 700; text-align: center; }"
+    },
+    {
+      "name": "ID Plate",
+      "kind": "card",
+      "refersTo": "id-plate",
+      "description": "The one fixed plate for any invoice: Vendor, Invoice, PO, Total.",
+      "html": "<dl class=\"ds-plate\"><div><dt>Vendor</dt><dd>Northwind Fasteners</dd></div><div><dt>Invoice</dt><dd>INV-20417</dd></div><div><dt>PO</dt><dd>PO-8812</dd></div><div class=\"ds-num\"><dt>Total</dt><dd>$412.80</dd></div></dl>",
+      "css": ".ds-plate { font-family: var(--font-archivo), Archivo, system-ui, sans-serif; font-variant-numeric: tabular-nums; background: var(--paper); color: var(--ink); border: 1.5px solid var(--ink); border-radius: 4px; padding: 14px 18px; display: grid; grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr)); gap: 8px 16px; margin: 0; } .ds-plate dt { font-size: 12px; color: var(--ink-muted); } .ds-plate dd { margin: 0; font-size: 17px; font-weight: 700; } .ds-num { text-align: right; }"
+    },
+    {
+      "name": "Routing Slip",
+      "kind": "custom",
+      "refersTo": "routing-slip",
+      "description": "Manila slip with Agent and Code initial columns and a stamped destination.",
+      "html": "<section class=\"ds-slip\"><b class=\"ds-h\">Routing slip</b><div class=\"ds-row ds-cols\"><span></span><span>Station</span><span>Agent</span><span>Code</span></div><div class=\"ds-row\"><b>1</b><span>Match PO</span><span class=\"ds-ini\">ag</span><span class=\"ds-ini\">ok</span></div><div class=\"ds-row ds-flag\"><b>2</b><span>Injection scan</span><span class=\"ds-ini\">ag</span><span class=\"ds-x\">&#x2715;</span></div><div class=\"ds-stamp\">AP REVIEW DESK<small>REV-0042 · high risk</small></div></section>",
+      "css": ".ds-slip { font-family: var(--font-archivo), Archivo, system-ui, sans-serif; font-variant-numeric: tabular-nums; background: var(--manila-light); color: var(--ink); border: 2px solid var(--ink); border-radius: 4px; padding: 20px 22px 24px; font-size: 14px; } .ds-h { font-stretch: 80%; font-size: 19px; } .ds-row { display: grid; grid-template-columns: 26px minmax(0, 1fr) 54px 54px; column-gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--rule-slip); align-items: start; } .ds-row > :nth-child(n + 3) { text-align: center; } .ds-cols { font-size: 12px; color: var(--ink-soft); border-bottom: 2px solid var(--ink); padding: 8px 0 6px; } .ds-ini { font-family: var(--font-hand), 'Reenie Beanie', cursive; font-size: 30px; line-height: 1; color: var(--ink); } .ds-flag > span:nth-child(2) { color: var(--red); font-weight: 700; } .ds-x { color: var(--red); font-weight: 800; } .ds-stamp { display: inline-block; margin-top: 24px; color: var(--red); border: 4px solid currentColor; border-radius: 6px; padding: 10px 16px; font-weight: 800; font-stretch: 70%; font-size: 28px; line-height: 1; transform: rotate(-4deg); } .ds-stamp small { display: block; font-size: 13px; font-weight: 600; font-stretch: 100%; margin-top: 5px; }"
+    },
+    {
+      "name": "Posted Stamp",
+      "kind": "custom",
+      "refersTo": "stamp-posted",
+      "description": "Green verdict stamp for an invoice posted to the ERP.",
+      "html": "<div class=\"ds-stamp-posted\">POSTED TO ERP<small>ERP-55102 · low risk</small></div>",
+      "css": ".ds-stamp-posted { font-family: var(--font-archivo), Archivo, system-ui, sans-serif; font-variant-numeric: tabular-nums; display: inline-block; color: var(--green); border: 4px solid currentColor; border-radius: 6px; padding: 10px 16px; font-weight: 800; font-stretch: 70%; font-size: 28px; line-height: 1; transform: rotate(-4deg); } .ds-stamp-posted small { display: block; font-size: 13px; font-weight: 600; font-stretch: 100%; margin-top: 5px; }"
+    },
+    {
+      "name": "Severity Mark",
+      "kind": "chip",
+      
+      "description": "The one risk ramp: square swatch plus word.",
+      "html": "<span class=\"ds-risk ds-low\">low</span> <span class=\"ds-risk ds-medium\">medium</span> <span class=\"ds-risk ds-high\">high</span>",
+      "css": ".ds-risk { font-family: var(--font-archivo), Archivo, system-ui, sans-serif; font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; margin-right: 12px; } .ds-risk::before { content: \"\"; width: 10px; height: 10px; border-radius: 2px; background: currentColor; } .ds-low { color: var(--green); } .ds-medium { color: var(--ochre); } .ds-high { color: var(--red); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Interoffice Routing Slip",
+    "overview": "Every invoice moves through the office on a manila routing slip. Each station on the slip is initialled twice, once by the agent and once by plain code, and the last line is a rubber stamp naming the destination: posted to the ERP, the AP review desk, or an ERP write refused. The whole interface is that office: a manila header bar ruled in ink, white work sheets on pale stock, and the slip itself in light manila with ink rules. It deliberately refuses the sidebar-plus-step-timeline AI dashboard; the decision is shown as paperwork a clerk would recognise.\n\nDensity is that of a working AP desk, not a marketing page: three columns at desktop width (sample list, the invoice under its ID plate, the routing slip), compact 14-15px text, tabular figures throughout. Colour is office stationery. Manila and ink carry the structure, ballpoint blue marks what you can press, and the three severity inks (green, ochre, red) are the only other hues, reused identically wherever risk appears.\n\nThere is one authored motion moment. When an invoice is processed, the stations are initialled in sequence about 130ms apart, each mark written on left to right, and the stamp lands last. Everything else is still.",
+    "keyCharacteristics": [
+      "Manila, ink and white paper; the slip is the hero object.",
+      "Two columns of initials per station (Agent, Code), handwritten in ink.",
+      "A rotated rubber stamp as the only verdict: green for posted, red for escalation or refusal.",
+      "One fixed ID plate and one severity ramp, reused everywhere.",
+      "Ballpoint blue appears only on pressables and focus.",
+      "Tabular figures everywhere; narrow Archivo widths for headings."
+    ],
+    "rules": [
+      {
+        "name": "The Ballpoint Rule",
+        "section": "colors",
+        "body": "Blue (#1f3fbf) is spent only on things you can press and on focus rings. Initials, headings, status and decoration never use it. Not every pressable has to be blue (the header tabs and data-source switch are ink on manila), but anything blue must be pressable."
+      },
+      {
+        "name": "The One Ramp Rule",
+        "section": "colors",
+        "body": "Risk has exactly one scale: low green, medium ochre, high red. The slip, the stamp sub-line, the line table and the review queue all draw from it. Never introduce a fourth severity hue or a second green/red."
+      },
+      {
+        "name": "The Stamp-Pad Rule",
+        "section": "colors",
+        "body": "A stamp is red for escalation or refusal and green for posted. There is no blue, ochre or neutral stamp."
+      },
+      {
+        "name": "The Tabular Rule",
+        "section": "typography",
+        "body": "Tabular figures are set on the root (`font-variant-numeric: tabular-nums`) and apply everywhere: totals, quantities, timers, IDs. Amounts right-align in the plate and tables."
+      },
+      {
+        "name": "The Ink Initials Rule",
+        "section": "typography",
+        "body": "Initials are handwritten in Office Ink, never blue. Flags are a drawn red cross, not handwriting."
+      },
+      {
+        "name": "The Narrow Head Rule",
+        "section": "typography",
+        "body": "Headings narrow through the width axis (70-80%) rather than growing large; nothing on the desk exceeds 28px."
+      },
+      {
+        "name": "The One Baseline Rule",
+        "section": "layout",
+        "body": "Invoiced, ordered (PO) and received (GRN) quantities for a line sit in one table row on one baseline, right-aligned, so a mismatch reads across, not between panels. An off-tolerance row washes red; the offending cell turns red bold."
+      },
+      {
+        "name": "The Once Rule",
+        "section": "layout",
+        "body": "Nothing is labelled twice. A term appears once as a label (plate term, column head) and its value carries no repeated prefix; visible column heads that are redundant for assistive tech are hidden from it rather than read twice."
+      },
+      {
+        "name": "The Paper-Stack Rule",
+        "section": "elevation",
+        "body": "Surfaces are flat. Hierarchy comes from border weight (1px hairline, 1.5px sheet, 2px rule) and ink versus rule colour, not from lift."
+      }
+    ],
+    "dos": [
+      "**Do** show an invoice through the ID plate (Vendor, Invoice, PO, Total), the same plate every time.",
+      "**Do** draw every risk indication from the one ramp: low green #2E7D4F, medium ochre #8A5400, high red #C8312B.",
+      "**Do** keep invoiced, ordered and received quantities on one row and one baseline.",
+      "**Do** reserve ballpoint blue #1F3FBF for pressables and the 2px focus ring.",
+      "**Do** write initials in Reenie Beanie in Office Ink, and flags as a red drawn cross.",
+      "**Do** stamp red for escalation or refusal and green for posted.",
+      "**Do** keep tabular figures on everywhere and right-align amounts.",
+      "**Do** keep the one motion moment: stations initialled ~130ms apart, stamp last; reduced motion shows the end state."
+    ],
+    "donts": [
+      "**Don't** build a sidebar plus step-timeline AI dashboard; the decision is a routing slip.",
+      "**Don't** colour initials, headings or status blue, or anything that cannot be pressed.",
+      "**Don't** add a fourth severity colour or a separate green/red for status.",
+      "**Don't** label a value twice (a term as label and again as a prefix in the value).",
+      "**Don't** add ambient drop shadows; sheets are flat and separated by rules.",
+      "**Don't** add a second animated moment; the rest of the interface is still."
+    ]
+  }
+}
