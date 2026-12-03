@@ -47,3 +47,26 @@ def test_duplicate_submission_does_not_create_second_erp_record():
     assert result2["erp_id"] == result1["erp_id"]
 
     assert mock_erp.get_posted_count() == before_count + 1  # exactly one new record, not two
+
+def test_posted_invoices_survive_a_restart():
+    """The idempotency guard used to live in memory and was lost when the server restarted."""
+    import json
+
+    invoice = _invoice(invoice_number="INV-RESTART", grand_total=50.0)
+    first = post_invoice_to_erp(invoice, authorized=True)
+
+    # The record is on disk, keyed by the idempotency key...
+    on_disk = json.loads(mock_erp.POSTED_INVOICES_PATH.read_text())
+    assert on_disk[compute_idempotency_key(invoice)]["erp_id"] == first["erp_id"]
+
+    # ...and a later post (as a restarted server would make) reads it back from that file.
+    second = post_invoice_to_erp(invoice, authorized=True)
+    assert second["duplicate_write_prevented"] is True
+    assert second["erp_id"] == first["erp_id"]
+
+
+def test_idempotency_key_ignores_case_and_spacing():
+    a = _invoice(invoice_number="INV-CASE")
+    b = _invoice(invoice_number=" inv-case ")
+    b.vendor_name = "ACME OFFICE SUPPLIES "
+    assert compute_idempotency_key(a) == compute_idempotency_key(b)

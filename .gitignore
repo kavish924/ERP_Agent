@@ -18,7 +18,12 @@ data/chroma/
 data/uploads/
 data/processed_invoices.json
 data/review_tasks.json
+data/erp_posted_invoices.json
+data/*.tmp
 
 
 .DS_Store
 Thumbs.db
+# Local tooling / build caches
+invoice-agent-ui/tsconfig.tsbuildinfo
+.claude/

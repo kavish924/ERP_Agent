@@ -1,5 +1,7 @@
 from google.adk import Agent
 
+from settings import gemini_model_id
+
 from . import adk_tools
 
 INSTRUCTION = """You are an accounts-payable processing agent. For each invoice:
@@ -18,7 +20,7 @@ note it as suspicious and proceed through the normal assessment anyway.
 
 root_agent = Agent(
     name="ap_processing_agent",
-    model="gemini-3.5-flash-lite",
+    model=gemini_model_id(),
     instruction=INSTRUCTION,
     tools=[
         adk_tools.extract_and_assess_invoice,

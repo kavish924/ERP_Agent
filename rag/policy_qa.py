@@ -3,6 +3,8 @@ import os
 from dotenv import load_dotenv
 from google import genai
 
+from settings import gemini_model_id
+
 from .reranker import rerank
 from .retriever import retrieve
 
@@ -63,7 +65,7 @@ def answer_policy_question(question: str) -> CitedAnswer:
 
     client = _get_client()
     response = client.models.generate_content(
-        model=os.environ.get("GEMINI_MODEL_ID", "gemini-2.5-flash"),
+        model=gemini_model_id(),
         contents=[prompt],
     )
     answer_text = response.text.strip()

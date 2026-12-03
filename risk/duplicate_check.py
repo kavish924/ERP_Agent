@@ -12,7 +12,9 @@ def _load_processed() -> list[dict]:
 
 def _save_processed(records: list[dict]) -> None:
     PROCESSED_INVOICES_PATH.parent.mkdir(parents=True, exist_ok=True)
-    PROCESSED_INVOICES_PATH.write_text(json.dumps(records, indent=2))
+    tmp = PROCESSED_INVOICES_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(records, indent=2))
+    tmp.replace(PROCESSED_INVOICES_PATH)  # atomic: a crash mid-write can't corrupt the ledger
 
 
 def _invoice_key(invoice) -> tuple:

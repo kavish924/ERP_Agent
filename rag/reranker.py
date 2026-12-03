@@ -12,7 +12,7 @@ _reranker = None
 def _get_reranker() -> CrossEncoder:
     global _reranker
     if _reranker is None:
-        os.environ.get("RERANKER_MODEL_ID", "BAAI/bge-reranker-base")
+        _reranker = CrossEncoder(os.environ.get("RERANKER_MODEL_ID", "BAAI/bge-reranker-base"))
     return _reranker
 
 
