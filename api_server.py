@@ -75,6 +75,15 @@ async def _run_agent(prompt: str) -> dict:
     return {"summary": final_text, "trace": trace}
 
 
+RATE_LIMIT_DETAIL = "Gemini's rate limit was reached. Wait a minute and try again."
+
+
+def _is_rate_limit(exc: BaseException) -> bool:
+    """Gemini quota errors come wrapped differently by ADK and google-genai; match on the status."""
+    text = f"{type(exc).__name__} {exc}"
+    return "RESOURCE_EXHAUSTED" in text or "ResourceExhausted" in text or " 429" in text
+
+
 ALLOWED_UPLOAD_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
 
 
@@ -94,8 +103,12 @@ async def process_invoice(file: UploadFile = File(...)):
     with open(dest_path, "wb") as f:
         shutil.copyfileobj(file.file, f)
 
-    result = await _run_agent(f"Process the invoice at {dest_path.as_posix()}")
-    return result
+    try:
+        return await _run_agent(f"Process the invoice at {dest_path.as_posix()}")
+    except Exception as exc:
+        if _is_rate_limit(exc):
+            raise HTTPException(429, RATE_LIMIT_DETAIL) from exc
+        raise
 
 
 class PolicyQuestion(BaseModel):
@@ -104,7 +117,12 @@ class PolicyQuestion(BaseModel):
 
 @app.post("/api/ask-policy")
 def ask_policy(payload: PolicyQuestion):
-    result = answer_policy_question(payload.question)
+    try:
+        result = answer_policy_question(payload.question)
+    except Exception as exc:
+        if _is_rate_limit(exc):
+            raise HTTPException(429, RATE_LIMIT_DETAIL) from exc
+        raise
     return {"answer": result.answer, "citations": result.citations}
 
 

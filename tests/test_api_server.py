@@ -54,6 +54,25 @@ def test_non_image_upload_is_rejected(client):
     assert res.status_code == 400
 
 
+def test_gemini_rate_limit_is_a_readable_429(client, monkeypatch):
+    async def quota_exhausted(prompt):
+        raise RuntimeError("429 RESOURCE_EXHAUSTED. You exceeded your current quota")
+    monkeypatch.setattr(api_server, "_run_agent", quota_exhausted)
+
+    res = client.post("/api/process-invoice", files={"file": ("inv.png", b"x", "image/png")})
+    assert res.status_code == 429
+    assert res.json()["detail"] == api_server.RATE_LIMIT_DETAIL
+
+
+def test_other_agent_errors_still_surface(client, monkeypatch):
+    async def broken(prompt):
+        raise ValueError("something else")
+    monkeypatch.setattr(api_server, "_run_agent", broken)
+
+    with pytest.raises(ValueError):
+        client.post("/api/process-invoice", files={"file": ("inv.png", b"x", "image/png")})
+
+
 # --- 5. reviewer auth -------------------------------------------------------
 
 def test_review_queue_requires_key(client):

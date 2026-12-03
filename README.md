@@ -170,6 +170,7 @@ pytest tests/ -v                         # offline unit tests
 python -m scripts.run_agent_clean        # live: agent on the clean sample invoice
 python -m scripts.run_agent_injection    # live: agent on the prompt-injection invoice
 python -m scripts.run_extraction         # live: raw Gemini extraction of one invoice
+python -m scripts.generate_sample_invoices # offline: redraw the five scenario invoices
 ```
 
 ---
