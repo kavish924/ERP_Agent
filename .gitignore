@@ -27,3 +27,9 @@ Thumbs.db
 # Local tooling / build caches
 invoice-agent-ui/tsconfig.tsbuildinfo
 .claude/
+
+# Impeccable working material (decision page state, sketches, review captures)
+.impeccable/questions/
+.impeccable/mocks/
+.impeccable/review/
+.impeccable/build/

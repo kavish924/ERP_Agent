@@ -161,7 +161,9 @@ npm run dev
 
 Open `http://localhost:3000` (use `localhost`, not a network IP — the dev server's hot-reload WebSocket behaves incorrectly otherwise).
 
-Three tabs: **Process Invoice** (upload, see agent summary + full tool-call trace), **Ask Policy** (cited AP policy answers), **Review Queue** (enter your reviewer key, then approve or reject each flagged invoice; approving posts it to the ERP).
+Three tabs: **Process invoice** (pick a sample or upload an invoice; the agent's run is drawn as a routing slip, with each station initialled by the agent or by code and a stamp showing where the invoice went), **Ask policy** (cited AP policy answers), **Review queue** (enter your reviewer key, then approve or reject each flagged invoice; approving posts it to the ERP).
+
+The UI opens on **Sample data**: the five sample invoices with canned agent runs, policy answers and a review queue, so the page works without a backend or API key. Every figure in that mode is labelled as a sample. **Live API** becomes available in the header once the backend answers on `NEXT_PUBLIC_API_URL`.
 
 ```bash
 pytest tests/ -v                         # offline unit tests

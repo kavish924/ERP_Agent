@@ -1,7 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  // The dev-only "N" badge covers the primary button on phones; keep screens clean.
+  devIndicators: false,
 };
 
 export default nextConfig;
