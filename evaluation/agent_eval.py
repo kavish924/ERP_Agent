@@ -8,9 +8,7 @@ from pathlib import Path
 from google.genai.errors import ClientError
 
 from api_server import _run_agent
-from erp import mock_erp
-from review import review_queue
-from risk import duplicate_check
+from storage import db
 
 GOLDEN_PATH = Path(__file__).parent.parent / "data" / "eval" / "exception_cases.json"
 
@@ -66,24 +64,17 @@ async def _run_agent_with_retry(prompt: str, max_retries: int = 3):
 
 @contextmanager
 def _isolated_state():
-    """Each eval run gets its own empty duplicate ledger, review queue and ERP store.
-    Without this, the run's own clean_happy_path post stays in data/processed_invoices.json
-    and the next run flags that same invoice as a duplicate, and eval runs would also
-    leave test tasks and postings in the real app's data."""
-    targets = [
-        (duplicate_check, "PROCESSED_INVOICES_PATH", "processed_invoices.json"),
-        (review_queue, "REVIEW_TASKS_PATH", "review_tasks.json"),
-        (mock_erp, "POSTED_INVOICES_PATH", "erp_posted_invoices.json"),
-    ]
-    originals = [(module, attr, getattr(module, attr)) for module, attr, _ in targets]
+    """Each eval run gets its own empty database (duplicate ledger, review queue and ERP
+    store). Without this, the run's own clean_happy_path post would stay in data/app.db
+    and the next run would flag that same invoice as a duplicate, and eval runs would
+    also leave test tasks and postings in the real app's data."""
+    original = db.DB_PATH
     with tempfile.TemporaryDirectory(prefix="agent_eval_") as tmp:
-        for module, attr, filename in targets:
-            setattr(module, attr, Path(tmp) / filename)
+        db.DB_PATH = Path(tmp) / "app.db"
         try:
             yield
         finally:
-            for module, attr, original in originals:
-                setattr(module, attr, original)
+            db.DB_PATH = original
 
 
 async def score_agent_escalation() -> dict:

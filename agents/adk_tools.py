@@ -8,7 +8,7 @@ from validation.validators import run_all_validators
 from matching.po_grn_matcher import match_invoice
 from risk.duplicate_check import check_duplicate, record_processed
 from review.review_queue import create_review_task
-from erp.erp_gateway import POSTING_LOCK, post_invoice_to_erp
+from erp.erp_gateway import post_invoice_to_erp, posting_guard
 from rag.policy_qa import answer_policy_question
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -159,7 +159,8 @@ def tool_post_to_erp(image_path: str) -> dict:
 
     # Re-check, post and record as one step, so two simultaneous requests for the same
     # invoice can't both pass the duplicate check before either has been recorded.
-    with POSTING_LOCK:
+    # The guard is a database write transaction, so this holds across server processes too.
+    with posting_guard():
         assessment = _assess(invoice)
         if not assessment["can_auto_process"]:
             raise PermissionError(

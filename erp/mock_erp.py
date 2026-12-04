@@ -1,38 +1,37 @@
-"""Stand-in for a real ERP's invoice API. Posted invoices are saved to a JSON file, so
-the idempotency guard (no second record for the same invoice) survives a restart."""
+"""Stand-in for a real ERP's invoice API. Postings live in the app's SQLite database
+(storage/db.py), where a unique idempotency key means the same invoice can never be
+recorded twice, even by two server processes at once, and survives restarts."""
 import json
-from pathlib import Path
 
-POSTED_INVOICES_PATH = Path(__file__).parent.parent / "data" / "erp_posted_invoices.json"
-
-
-def _load() -> dict[str, dict]:
-    if not POSTED_INVOICES_PATH.exists():
-        return {}
-    return json.loads(POSTED_INVOICES_PATH.read_text())
-
-
-def _save(posted: dict[str, dict]) -> None:
-    POSTED_INVOICES_PATH.parent.mkdir(parents=True, exist_ok=True)
-    tmp = POSTED_INVOICES_PATH.with_suffix(".tmp")
-    tmp.write_text(json.dumps(posted, indent=2))
-    tmp.replace(POSTED_INVOICES_PATH)  # atomic: a crash mid-write can't corrupt the file
+from storage import db
 
 
 def post_invoice(idempotency_key: str, invoice_data: dict) -> dict:
-    posted = _load()
-    if idempotency_key in posted:
-        return {**posted[idempotency_key], "duplicate_write_prevented": True}
+    with db.transaction() as conn:
+        existing = conn.execute(
+            "SELECT erp_id, invoice_json FROM erp_postings WHERE idempotency_key = ?", (idempotency_key,)
+        ).fetchone()
+        if existing:
+            return {"erp_id": existing["erp_id"], **json.loads(existing["invoice_json"]),
+                    "duplicate_write_prevented": True}
 
-    record = {"erp_id": f"MOCK-{len(posted) + 1:06d}", **invoice_data}
-    posted[idempotency_key] = record
-    _save(posted)
-    return {**record, "duplicate_write_prevented": False}
+        # Inside a write transaction nobody else can insert between this read and the
+        # insert below, so the next number is safe to take.
+        next_seq = conn.execute("SELECT COALESCE(MAX(seq), 0) + 1 FROM erp_postings").fetchone()[0]
+        erp_id = f"MOCK-{next_seq:06d}"
+        conn.execute(
+            "INSERT INTO erp_postings (seq, idempotency_key, erp_id, invoice_json) VALUES (?, ?, ?, ?)",
+            (next_seq, idempotency_key, erp_id, json.dumps(invoice_data)),
+        )
+    return {"erp_id": erp_id, **invoice_data, "duplicate_write_prevented": False}
 
 
 def get_posted_count() -> int:
-    return len(_load())
+    with db.transaction(write=False) as conn:
+        return conn.execute("SELECT COUNT(*) FROM erp_postings").fetchone()[0]
 
 
 def get_all_posted() -> dict[str, dict]:
-    return _load()
+    with db.transaction(write=False) as conn:
+        rows = conn.execute("SELECT idempotency_key, erp_id, invoice_json FROM erp_postings ORDER BY seq").fetchall()
+    return {r["idempotency_key"]: {"erp_id": r["erp_id"], **json.loads(r["invoice_json"])} for r in rows}

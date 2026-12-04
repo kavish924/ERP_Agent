@@ -1,5 +1,9 @@
+import asyncio
+import logging
 import os
 import secrets
+import time
+from contextlib import asynccontextmanager
 import shutil
 import uuid
 from pathlib import Path
@@ -18,7 +22,38 @@ from agents.adk_agent import root_agent
 from rag.policy_qa import answer_policy_question
 from review.review_queue import ReviewError, approve_task, get_pending_tasks, reject_task
 
-app = FastAPI(title="Invoice-to-ERP Agent API")
+log = logging.getLogger("uvicorn.error")
+
+
+def _warm_models() -> None:
+    """Load everything a policy question needs before the first request arrives: the
+    embedding model, the reranker, the Chroma collection and the in-memory BM25 index.
+    Lazily, the first question after every restart paid several seconds for this."""
+    from rag.reranker import _get_reranker
+    from rag.retriever import _ensure_bm25_index, _get_collection, _get_embedder
+
+    started = time.perf_counter()
+    _get_embedder()
+    _get_reranker()
+    _get_collection()
+    _ensure_bm25_index()
+    log.info("Policy search models loaded in %.1fs", time.perf_counter() - started)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # WARM_MODELS=0 skips this, e.g. for quick local restarts while working on other code.
+    if os.environ.get("WARM_MODELS", "1") != "0":
+        try:
+            # In a worker thread so the event loop isn't blocked while weights load.
+            await asyncio.to_thread(_warm_models)
+        except Exception:
+            # Don't refuse to start: everything still loads lazily on first use.
+            log.exception("Couldn't preload the policy search models; they'll load on first use")
+    yield
+
+
+app = FastAPI(title="Invoice-to-ERP Agent API", lifespan=lifespan)
 
 def _allowed_origins() -> list[str]:
     """ALLOWED_ORIGINS in .env: comma-separated frontend URLs, e.g. your Vercel domain.

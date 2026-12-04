@@ -56,6 +56,7 @@ Six deterministic checks run inside `extract_and_assess_invoice`, and are **re-r
 | Vector store | Chroma (local, index built at container build time) |
 | Sparse retrieval | BM25 (`rank-bm25`) |
 | Matching / validation / ERP | Pure Python — deliberately not AI (see design principle above) |
+| Storage | SQLite (`data/app.db`, path set by `APP_DB_PATH`): review queue, duplicate ledger and mock ERP postings, with unique constraints and one write transaction around every ERP write |
 
 ---
 
@@ -250,7 +251,7 @@ Documented deliberately — real findings from building this system, not gaps to
 - **Gemini's free-tier rate limits are aggressive and multi-dimensional** — both a per-minute cap (as low as 15 RPM on `gemini-3.5-flash-lite`) and a separate per-day cap were hit during development, sometimes within a single evening of iterative testing. The agent eval includes deliberate spacing and retry-on-429 logic to work around this, which is why a full run takes several minutes rather than seconds.
 - **Gemini model availability is a moving target.** Multiple model IDs became unavailable, deprecated for new accounts, or hit quota within the same evening (`gemini-3.6-flash` daily exhaustion, `gemini-2.5-flash-lite` deprecated for new accounts, an ADK-internal auto-redirect that silently substituted a paid-only model when a soon-to-be-deprecated ID was requested). Always verify current model availability at `ai.google.dev/gemini-api/docs/rate-limits` before assuming a model name from documentation or a prior session is still valid.
 - **ERP gateway trust boundary**: `authorized=True` comes from either `adk_tools.py`'s own independent re-check or a reviewer's approval (which records the reviewer and time on the task). It isn't verified against a separately signed approval record. That's the concrete next hardening step for a production system.
-- **Single-process locking**: the lock that stops double posting covers one server process. Running several workers would need a database lock or transaction instead.
+- **One database file, one machine.** The SQLite write lock that stops double posting holds across server processes on the same machine. Several machines (e.g. Cloud Run scaling out) need a shared database such as Postgres, and Cloud Run's filesystem doesn't survive restarts, so the queue and ledger reset there until that move is made.
 - **Reviewer keys are shared secrets**, not real user accounts: fine for a demo, but a production system would use SSO.
 - **PO/GRN data is inherently internal-only** — no public dataset exists, so `matching/mock_data.py` uses realistic mock fixtures by necessity, not as a shortcut.
 - **RAG relevance threshold** (`RELEVANCE_SCORE_THRESHOLD = -5.0`) is a reasonable starting point, not empirically tuned against a large question set.

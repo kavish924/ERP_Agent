@@ -1,13 +1,24 @@
 import hashlib
 import threading
+from contextlib import contextmanager
 
 from extraction.schema import ExtractedInvoice
+from storage import db
 from . import mock_erp
 
-# Held around "check for duplicate -> post -> record as processed" by every caller that
-# writes to the ERP (agent auto-post and human approval), so those steps can't interleave.
-# This covers one server process; running several workers would need a database lock.
+# Kept so two threads in one process queue up here rather than both waiting on SQLite's
+# busy timeout. The real guarantee comes from the database transaction in posting_guard().
 POSTING_LOCK = threading.RLock()
+
+
+@contextmanager
+def posting_guard():
+    """Held around "check for duplicate -> post -> record as processed" by every caller
+    that writes to the ERP (agent auto-post and human approval). The SQLite write
+    transaction makes the three steps one unit across every server process, and rolls
+    all of them back if any step fails."""
+    with POSTING_LOCK, db.transaction():
+        yield
 
 
 def compute_idempotency_key(invoice: ExtractedInvoice) -> str:
@@ -26,5 +37,5 @@ def post_invoice_to_erp(invoice: ExtractedInvoice, authorized: bool) -> dict:
         raise PermissionError("ERP write attempted without approval — refused")
 
     idempotency_key = compute_idempotency_key(invoice)
-    with POSTING_LOCK:
+    with posting_guard():
         return mock_erp.post_invoice(idempotency_key, invoice.model_dump(mode="json"))

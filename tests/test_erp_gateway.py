@@ -50,14 +50,18 @@ def test_duplicate_submission_does_not_create_second_erp_record():
 
 def test_posted_invoices_survive_a_restart():
     """The idempotency guard used to live in memory and was lost when the server restarted."""
-    import json
+    import sqlite3
+
+    from storage import db
 
     invoice = _invoice(invoice_number="INV-RESTART", grand_total=50.0)
     first = post_invoice_to_erp(invoice, authorized=True)
 
-    # The record is on disk, keyed by the idempotency key...
-    on_disk = json.loads(mock_erp.POSTED_INVOICES_PATH.read_text())
-    assert on_disk[compute_idempotency_key(invoice)]["erp_id"] == first["erp_id"]
+    # The record is in the database file, keyed by the idempotency key...
+    with sqlite3.connect(db.DB_PATH) as conn:
+        row = conn.execute("SELECT erp_id FROM erp_postings WHERE idempotency_key = ?",
+                           (compute_idempotency_key(invoice),)).fetchone()
+    assert row[0] == first["erp_id"]
 
     # ...and a later post (as a restarted server would make) reads it back from that file.
     second = post_invoice_to_erp(invoice, authorized=True)
