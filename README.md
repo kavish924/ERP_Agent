@@ -166,6 +166,15 @@ Three tabs: **Process invoice** (pick a sample or upload an invoice; the agent's
 
 The UI opens on **Sample data**: the five sample invoices with canned agent runs, policy answers and a review queue, so the page works without a backend or API key. Every figure in that mode is labelled as a sample. **Live API** becomes available in the header once the backend answers on `NEXT_PUBLIC_API_URL`.
 
+**Backend in Docker instead** (useful on Windows, where Smart App Control can block the native scipy/grpc wheels). The named volume keeps the SQLite database, so the review queue and ledger survive rebuilds:
+
+```powershell
+docker build -t erp-agent .
+docker run -d --name erp-agent --env-file .env -p 8015:8080 -v erp-data:/app/data/state -e APP_DB_PATH=/app/data/state/app.db erp-agent
+```
+
+The server loads the policy search models before it starts answering (about 15–35 s, logged as `Policy search models loaded in …`), so `/api/health` returns 200 only once it's ready.
+
 ```bash
 pytest tests/ -v                         # offline unit tests
 python -m scripts.run_agent_clean        # live: agent on the clean sample invoice
