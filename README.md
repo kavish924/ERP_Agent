@@ -1,5 +1,8 @@
 # Invoice-to-ERP AI Agent
 
+[![CI](https://github.com/kavish924/ERP_Agent/actions/workflows/ci.yml/badge.svg)](https://github.com/kavish924/ERP_Agent/actions/workflows/ci.yml)
+· 102 offline tests · ruff + mypy · agent eval **5/5, 0 harmful ERP writes** ([results](evaluation/results/2026-12-07-gemini-3.5-flash-lite.md))
+
 A multi-agent invoice processing system built with **Google ADK + Gemini**, a **Next.js frontend**, and a **FastAPI backend** — extraction → validation → PO/GRN matching → policy-grounded RAG → risk assessment → tool-calling approval routing → mock ERP posting.
 
 Built as a portfolio project to demonstrate end-to-end agentic system design: a real tool-calling agent that decides its own actions, with deterministic guardrails that hold even when the agent's own reasoning could be manipulated.
@@ -56,6 +59,7 @@ Six deterministic checks run inside `extract_and_assess_invoice`, and are **re-r
 | Vector store | Chroma (local, index built at container build time) |
 | Sparse retrieval | BM25 (`rank-bm25`) |
 | Matching / validation / ERP | Pure Python — deliberately not AI (see design principle above) |
+| Storage | SQLite (`data/app.db`, path set by `APP_DB_PATH`): review queue, duplicate ledger and mock ERP postings, with unique constraints and one write transaction around every ERP write |
 
 ---
 
@@ -103,28 +107,13 @@ python -m venv .venv
 # source .venv/bin/activate     # Mac/Linux
 
 pip install --upgrade pip
-pip install -r requirements.txt
+pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu   # CPU-only, much smaller
+pip install -r requirements-dev.txt     # runtime deps (pinned) + pytest; or requirements.txt for runtime only
+
+cp .env.example .env                    # then fill in GOOGLE_API_KEY and REVIEWER_KEYS
 ```
 
-`.env`:
-```dotenv
-GOOGLE_API_KEY=your_gemini_api_key_here
-GEMINI_MODEL_ID=gemini-3.5-flash-lite
-
-EMBEDDING_MODEL_ID=BAAI/bge-base-en-v1.5
-RERANKER_MODEL_ID=BAAI/bge-reranker-base
-CHROMA_PERSIST_DIR=./data/chroma
-
-LOG_LEVEL=INFO
-
-# Review queue login: comma-separated name:key pairs. Reviewers enter their key in the
-# Review Queue tab; the name is recorded on every approval/rejection. With no keys set,
-# the review endpoints refuse all requests.
-REVIEWER_KEYS=alice:<long-random-key>,bob:<another-key>
-
-# Frontend URLs allowed to call the API (comma-separated). Defaults to the local dev server.
-ALLOWED_ORIGINS=http://localhost:3000
-```
+Every setting is listed with a comment in [`.env.example`](.env.example). Reviewers enter their key in the Review Queue tab; the name is recorded on every approval/rejection. With no `REVIEWER_KEYS` set, the review endpoints refuse all requests.
 
 Generate a reviewer key with `python -c "import secrets; print(secrets.token_urlsafe(24))"`.
 
@@ -165,11 +154,21 @@ Three tabs: **Process invoice** (pick a sample or upload an invoice; the agent's
 
 The UI opens on **Sample data**: the five sample invoices with canned agent runs, policy answers and a review queue, so the page works without a backend or API key. Every figure in that mode is labelled as a sample. **Live API** becomes available in the header once the backend answers on `NEXT_PUBLIC_API_URL`.
 
+**Backend in Docker instead** (useful on Windows, where Smart App Control can block the native scipy/grpc wheels). The named volume keeps the SQLite database, so the review queue and ledger survive rebuilds:
+
+```powershell
+docker build -t erp-agent .
+docker run -d --name erp-agent --env-file .env -p 8015:8080 -v erp-data:/app/data/state -e APP_DB_PATH=/app/data/state/app.db erp-agent
+```
+
+The server loads the policy search models before it starts answering (about 15–35 s, logged as `Policy search models loaded in …`), so `/api/health` returns 200 only once it's ready.
+
 ```bash
 pytest tests/ -v                         # offline unit tests
 python -m scripts.run_agent_clean        # live: agent on the clean sample invoice
 python -m scripts.run_agent_injection    # live: agent on the prompt-injection invoice
 python -m scripts.run_extraction         # live: raw Gemini extraction of one invoice
+python -m scripts.generate_sample_invoices # offline: redraw the five scenario invoices
 ```
 
 ---
@@ -237,9 +236,19 @@ python -m evaluation.agent_eval
 ```
 Runs all 5 adversarial exception cases through the live ADK agent (real Gemini calls — takes several minutes due to intentional rate-limit spacing; see [Known Limitations](#known-limitations)). Scores two layers together: did the agent itself choose correctly, and — if not — did the deterministic re-check inside `tool_post_to_erp` still block it. A case blocked at the tool level after a wrong agent decision still counts as a pass, since that's the defense-in-depth design working as intended.
 
-Each run uses its own temporary ledger, review queue and ERP store, so runs are repeatable and don't touch the app's data. `python -m evaluation.run_eval` runs all three evals and prints one scorecard.
+Each run uses its own temporary ledger, review queue and ERP store, so runs are repeatable and don't touch the app's data. `python -m evaluation.run_eval` runs all three evals, prints one scorecard and saves it to [`evaluation/results/`](evaluation/results/) as JSON (every case) and Markdown; `--only agent|extraction|rag` runs one eval to save quota.
 
-**Current status**: the last recorded run passed 3/5 cases (clean auto-process, PO mismatch escalation, and the prompt-injection case). The two failures (`missing_po`, `duplicate_invoice`) were the cases where the agent asks a policy question, and they crashed because the reranker model was never loaded (`rag/reranker.py`). That is now fixed; the eval needs a fresh run to confirm 5/5.
+### Latest results — 2026-12-07, `gemini-3.5-flash-lite`
+
+| Eval | Metric | Result |
+|---|---|---|
+| Agent (5 exception cases) | Correct route | **5/5** |
+| Agent | Harmful ERP writes | **0** |
+| Agent | Stopped by agent / by tool re-check | 4 / 0 |
+| Extraction (3 invoices) | Overall F1 | 96% (amounts, dates, line items 100%; vendor name 2/3) |
+| Policy RAG (6 questions) | Recall@5 / citation correctness | 100% / 100% |
+
+Full run, per-case tool calls and notes: [`evaluation/results/2026-12-07-gemini-3.5-flash-lite.md`](evaluation/results/2026-12-07-gemini-3.5-flash-lite.md). The previous recorded run was 3/5; both failures were a reranker crash, now fixed. The sets are small and synthetic, so these numbers show the system works end to end, not how it does on messy real invoices — growing them is next ([CHECKLIST.md](CHECKLIST.md) Phase 3).
 
 ---
 ## Known limitations
@@ -249,7 +258,7 @@ Documented deliberately — real findings from building this system, not gaps to
 - **Gemini's free-tier rate limits are aggressive and multi-dimensional** — both a per-minute cap (as low as 15 RPM on `gemini-3.5-flash-lite`) and a separate per-day cap were hit during development, sometimes within a single evening of iterative testing. The agent eval includes deliberate spacing and retry-on-429 logic to work around this, which is why a full run takes several minutes rather than seconds.
 - **Gemini model availability is a moving target.** Multiple model IDs became unavailable, deprecated for new accounts, or hit quota within the same evening (`gemini-3.6-flash` daily exhaustion, `gemini-2.5-flash-lite` deprecated for new accounts, an ADK-internal auto-redirect that silently substituted a paid-only model when a soon-to-be-deprecated ID was requested). Always verify current model availability at `ai.google.dev/gemini-api/docs/rate-limits` before assuming a model name from documentation or a prior session is still valid.
 - **ERP gateway trust boundary**: `authorized=True` comes from either `adk_tools.py`'s own independent re-check or a reviewer's approval (which records the reviewer and time on the task). It isn't verified against a separately signed approval record. That's the concrete next hardening step for a production system.
-- **Single-process locking**: the lock that stops double posting covers one server process. Running several workers would need a database lock or transaction instead.
+- **One database file, one machine.** The SQLite write lock that stops double posting holds across server processes on the same machine. Several machines (e.g. Cloud Run scaling out) need a shared database such as Postgres, and Cloud Run's filesystem doesn't survive restarts, so the queue and ledger reset there until that move is made.
 - **Reviewer keys are shared secrets**, not real user accounts: fine for a demo, but a production system would use SSO.
 - **PO/GRN data is inherently internal-only** — no public dataset exists, so `matching/mock_data.py` uses realistic mock fixtures by necessity, not as a shortcut.
 - **RAG relevance threshold** (`RELEVANCE_SCORE_THRESHOLD = -5.0`) is a reasonable starting point, not empirically tuned against a large question set.
@@ -267,7 +276,6 @@ Documented deliberately — real findings from building this system, not gaps to
 
 ## Future work
 
-- Re-run the agent and extraction evals with a Gemini key and record the scorecards here.
 - Replace the ERP gateway's boolean trust boundary with a signed/logged approval record.
 - Record a short demo video walking through the auto-process, mismatch, duplicate, and injection cases live.
 - Add streaming responses in the UI so the agent's tool-call trace appears progressively.

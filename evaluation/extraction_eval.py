@@ -9,6 +9,7 @@ Makes one real Gemini call per golden invoice. Scores:
   description, quantity, unit price and line total all match one golden line
 - overall_f1: F1 over every field and line item together
 """
+
 import json
 import time
 from pathlib import Path
@@ -133,8 +134,10 @@ def score_extraction(extract=None, delay_seconds: float = 4.0) -> dict:
 
 if __name__ == "__main__":
     scorecard = score_extraction()
-    print(f"Extraction overall F1: {scorecard['overall_f1']:.1%} "
-          f"({scorecard['n_examples']} invoices, {scorecard['n_errors']} errors)")
+    print(
+        f"Extraction overall F1: {scorecard['overall_f1']:.1%} "
+        f"({scorecard['n_examples']} invoices, {scorecard['n_errors']} errors)"
+    )
     for name, acc in scorecard["field_accuracy"].items():
         print(f"  {name:<15} {acc:.0%}")
     li = scorecard["line_items"]

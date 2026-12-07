@@ -1,4 +1,3 @@
-
 import json
 import logging
 import time
@@ -20,4 +19,4 @@ def log_event(correlation_id: str, stage: str, event: str, **fields) -> None:
         "timestamp": time.time(),
         **fields,
     }
-    logger.info(json.dumps(record, default=str))  
+    logger.info(json.dumps(record, default=str))

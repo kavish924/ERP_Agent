@@ -1,5 +1,6 @@
 """Offline API tests: upload handling and the authenticated review flow.
 The agent itself is faked, so no Gemini calls are made."""
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -19,23 +20,29 @@ def client(tmp_path, monkeypatch):
 
     async def fake_agent(prompt):
         return {"summary": prompt, "trace": []}
+
     monkeypatch.setattr(api_server, "_run_agent", fake_agent)
     return TestClient(api_server.app)
 
 
 def _invoice(number="INV-API-1"):
     return ExtractedInvoice(
-        vendor_name="Acme", invoice_number=number, subtotal=100.0, tax_total=10.0, grand_total=110.0,
+        vendor_name="Acme",
+        invoice_number=number,
+        subtotal=100.0,
+        tax_total=10.0,
+        grand_total=110.0,
         line_items=[InvoiceLine(description="Widget", quantity=10, unit_price=10.0, line_total=100.0)],
-        extraction_model="test", source_document_hash="h",
+        extraction_model="test",
+        source_document_hash="h",
     )
 
 
 # --- 1. uploads -------------------------------------------------------------
 
+
 def test_path_traversal_filename_stays_inside_upload_dir(client, tmp_path):
-    res = client.post("/api/process-invoice",
-                      files={"file": ("../../agents/evil.png", b"img", "image/png")})
+    res = client.post("/api/process-invoice", files={"file": ("../../agents/evil.png", b"img", "image/png")})
     assert res.status_code == 200
     saved = list((tmp_path / "uploads").iterdir())
     assert len(saved) == 1 and saved[0].suffix == ".png"
@@ -54,7 +61,29 @@ def test_non_image_upload_is_rejected(client):
     assert res.status_code == 400
 
 
+def test_gemini_rate_limit_is_a_readable_429(client, monkeypatch):
+    async def quota_exhausted(prompt):
+        raise RuntimeError("429 RESOURCE_EXHAUSTED. You exceeded your current quota")
+
+    monkeypatch.setattr(api_server, "_run_agent", quota_exhausted)
+
+    res = client.post("/api/process-invoice", files={"file": ("inv.png", b"x", "image/png")})
+    assert res.status_code == 429
+    assert res.json()["detail"] == api_server.RATE_LIMIT_DETAIL
+
+
+def test_other_agent_errors_still_surface(client, monkeypatch):
+    async def broken(prompt):
+        raise ValueError("something else")
+
+    monkeypatch.setattr(api_server, "_run_agent", broken)
+
+    with pytest.raises(ValueError):
+        client.post("/api/process-invoice", files={"file": ("inv.png", b"x", "image/png")})
+
+
 # --- 5. reviewer auth -------------------------------------------------------
+
 
 def test_review_queue_requires_key(client):
     assert client.get("/api/review-queue").status_code == 401
@@ -78,13 +107,13 @@ def test_approve_and_reject_require_key(client):
 
 # --- 4. approval posts to ERP ----------------------------------------------
 
+
 def test_approve_posts_to_erp_records_invoice_and_reviewer(client):
     invoice = _invoice()
     task_id = review_queue.create_review_task(invoice, "mismatch")
     assert "invoice" not in review_queue.get_pending_tasks()[0]
 
-    res = client.post("/api/review-queue/approve", json={"task_id": task_id},
-                      headers={"X-Reviewer-Key": KEY})
+    res = client.post("/api/review-queue/approve", json={"task_id": task_id}, headers={"X-Reviewer-Key": KEY})
     assert res.status_code == 200
     assert res.json()["erp_id"].startswith("MOCK-")
 
@@ -101,12 +130,14 @@ def test_task_cannot_be_decided_twice(client):
 
 
 def test_unknown_task_is_404(client):
-    res = client.post("/api/review-queue/approve", json={"task_id": "REVIEW-nope"},
-                      headers={"X-Reviewer-Key": KEY})
+    res = client.post(
+        "/api/review-queue/approve", json={"task_id": "REVIEW-nope"}, headers={"X-Reviewer-Key": KEY}
+    )
     assert res.status_code == 404
 
 
 # --- CORS -------------------------------------------------------------------
+
 
 def test_allowed_origins_come_from_env(monkeypatch):
     monkeypatch.setenv("ALLOWED_ORIGINS", "https://app.example.com/, http://localhost:3000")
@@ -116,10 +147,13 @@ def test_allowed_origins_come_from_env(monkeypatch):
 
 
 def test_cors_allows_the_reviewer_key_header(client):
-    res = client.options("/api/review-queue", headers={
-        "Origin": "http://localhost:3000",
-        "Access-Control-Request-Method": "GET",
-        "Access-Control-Request-Headers": "x-reviewer-key",
-    })
+    res = client.options(
+        "/api/review-queue",
+        headers={
+            "Origin": "http://localhost:3000",
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "x-reviewer-key",
+        },
+    )
     assert res.status_code == 200
     assert res.headers["access-control-allow-origin"] == "http://localhost:3000"

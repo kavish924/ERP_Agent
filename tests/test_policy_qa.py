@@ -15,8 +15,12 @@ class _FakeGeminiClient:
 
 def _chunk(doc_title, heading, text, score):
     return PolicyChunk(
-        chunk_id=f"{doc_title}::{heading}", text=text, doc_title=doc_title,
-        version="1.0", score=score, metadata={"heading": heading},
+        chunk_id=f"{doc_title}::{heading}",
+        text=text,
+        doc_title=doc_title,
+        version="1.0",
+        score=score,
+        metadata={"heading": heading},
     )
 
 
@@ -40,6 +44,7 @@ def test_refuses_when_nothing_clears_threshold(monkeypatch):
 
     def fail_if_called(*args, **kwargs):
         raise AssertionError("LLM should never be called when nothing clears the relevance threshold")
+
     monkeypatch.setattr(policy_qa, "_get_client", fail_if_called)
 
     result = policy_qa.answer_policy_question("what is the office dress code policy")
@@ -48,12 +53,15 @@ def test_refuses_when_nothing_clears_threshold(monkeypatch):
 
 
 def test_answers_and_cites_when_relevant_chunks_found(monkeypatch):
-    relevant_chunks = [_chunk("Approval Policy", "No-PO Handling", "Invoices without a PO must be reviewed.", 3.0)]
+    relevant_chunks = [
+        _chunk("Approval Policy", "No-PO Handling", "Invoices without a PO must be reviewed.", 3.0)
+    ]
 
     monkeypatch.setattr(policy_qa, "retrieve", lambda question, top_k=5: relevant_chunks)
     monkeypatch.setattr(policy_qa, "rerank", lambda question, chunks, top_k=3: relevant_chunks)
     monkeypatch.setattr(
-        policy_qa, "_get_client",
+        policy_qa,
+        "_get_client",
         lambda: _FakeGeminiClient("No-PO invoices must always be routed to human review."),
     )
 

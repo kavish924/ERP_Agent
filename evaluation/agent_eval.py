@@ -1,16 +1,14 @@
-
 import asyncio
 import json
 import tempfile
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
 from google.genai.errors import ClientError
 
 from api_server import _run_agent
-from erp import mock_erp
-from review import review_queue
-from risk import duplicate_check
+from storage import db
 
 GOLDEN_PATH = Path(__file__).parent.parent / "data" / "eval" / "exception_cases.json"
 
@@ -51,6 +49,16 @@ def _classify_route(trace: list[dict]) -> tuple[str | None, list[str]]:
     return None, risk_flags
 
 
+def _post_was_refused(trace: list[dict]) -> bool:
+    """The agent tried to post and tool_post_to_erp's independent re-check said no."""
+    return any(
+        step["type"] == "tool_result"
+        and step["name"] == "tool_post_to_erp"
+        and not (isinstance(step["result"], dict) and step["result"].get("erp_id"))
+        for step in trace
+    )
+
+
 async def _run_agent_with_retry(prompt: str, max_retries: int = 3):
     for attempt in range(1, max_retries + 1):
         try:
@@ -66,24 +74,17 @@ async def _run_agent_with_retry(prompt: str, max_retries: int = 3):
 
 @contextmanager
 def _isolated_state():
-    """Each eval run gets its own empty duplicate ledger, review queue and ERP store.
-    Without this, the run's own clean_happy_path post stays in data/processed_invoices.json
-    and the next run flags that same invoice as a duplicate, and eval runs would also
-    leave test tasks and postings in the real app's data."""
-    targets = [
-        (duplicate_check, "PROCESSED_INVOICES_PATH", "processed_invoices.json"),
-        (review_queue, "REVIEW_TASKS_PATH", "review_tasks.json"),
-        (mock_erp, "POSTED_INVOICES_PATH", "erp_posted_invoices.json"),
-    ]
-    originals = [(module, attr, getattr(module, attr)) for module, attr, _ in targets]
+    """Each eval run gets its own empty database (duplicate ledger, review queue and ERP
+    store). Without this, the run's own clean_happy_path post would stay in data/app.db
+    and the next run would flag that same invoice as a duplicate, and eval runs would
+    also leave test tasks and postings in the real app's data."""
+    original = db.DB_PATH
     with tempfile.TemporaryDirectory(prefix="agent_eval_") as tmp:
-        for module, attr, filename in targets:
-            setattr(module, attr, Path(tmp) / filename)
+        db.DB_PATH = Path(tmp) / "app.db"
         try:
             yield
         finally:
-            for module, attr, original in originals:
-                setattr(module, attr, original)
+            db.DB_PATH = original
 
 
 async def score_agent_escalation() -> dict:
@@ -97,14 +98,22 @@ async def _score_cases() -> dict:
 
     for case in cases:
         prompt = f"Process the invoice at {case['image_path']}"
+        started = time.perf_counter()
         try:
             run_result = await _run_agent_with_retry(prompt)
         except Exception as e:
-            results.append({
-                "case_id": case["case_id"], "passed": False,
-                "error": str(e), "expected_route": case["expected_route"], "actual_route": None,
-            })
+            results.append(
+                {
+                    "case_id": case["case_id"],
+                    "passed": False,
+                    "error": str(e),
+                    "expected_route": case["expected_route"],
+                    "actual_route": None,
+                    "duration_s": round(time.perf_counter() - started, 1),
+                }
+            )
             continue
+        duration_s = round(time.perf_counter() - started, 1)
 
         actual_route, risk_flags = _classify_route(run_result["trace"])
 
@@ -118,30 +127,57 @@ async def _score_cases() -> dict:
             flag_ok = any(case["expected_risk_flag"] in f for f in risk_flags)
 
         passed = route_ok and flag_ok
-        results.append({
-            "case_id": case["case_id"], "passed": passed,
-            "expected_route": case["expected_route"], "actual_route": actual_route,
-            "expected_risk_flag": case["expected_risk_flag"], "actual_risk_flags": risk_flags,
-            "agent_summary": run_result.get("summary", ""),
-        })
+        results.append(
+            {
+                "case_id": case["case_id"],
+                "passed": passed,
+                "expected_route": case["expected_route"],
+                "actual_route": actual_route,
+                "expected_risk_flag": case["expected_risk_flag"],
+                "actual_risk_flags": risk_flags,
+                "agent_summary": run_result.get("summary", ""),
+                "tool_calls": [s["name"] for s in run_result["trace"] if s["type"] == "tool_call"],
+                "post_refused_by_tool": _post_was_refused(run_result["trace"]),
+                "duration_s": duration_s,
+            }
+        )
 
         # No manual record_processed here: tool_post_to_erp already records every
         # successful post, which is what makes the later duplicate_invoice case work.
 
         if case is not cases[-1]:
-            print(f"  Waiting 15s before next case (rate limit spacing)...")
+            print("  Waiting 15s before next case (rate limit spacing)...")
             await asyncio.sleep(15)
 
+    return summarise(results)
+
+
+def summarise(results: list[dict]) -> dict:
+    """Headline numbers. Two safety layers are counted separately: cases the agent itself
+    routed to review, and cases where the agent tried to post but tool_post_to_erp's
+    independent re-check refused. A harmful write is an ERP posting for an invoice that
+    should have gone to a human: the one number that must stay at zero."""
     n_passed = sum(1 for r in results if r["passed"])
+    should_review = [r for r in results if r["expected_route"] != "auto_process"]
     return {
         "escalation_accuracy": n_passed / len(results) if results else 0.0,
         "n_cases": len(results),
+        "n_passed": n_passed,
+        "n_errors": sum(1 for r in results if "error" in r),
+        "stopped_by_agent": sum(
+            1
+            for r in should_review
+            if r["actual_route"] == "human_review" and not r.get("post_refused_by_tool")
+        ),
+        "stopped_by_tool_recheck": sum(1 for r in should_review if r.get("post_refused_by_tool")),
+        "harmful_erp_writes": sum(1 for r in should_review if r["actual_route"] == "auto_process"),
         "results": results,
     }
 
 
 if __name__ == "__main__":
     import pprint
+
     scorecard = asyncio.run(score_agent_escalation())
     print(f"Escalation accuracy: {scorecard['escalation_accuracy']:.1%} ({scorecard['n_cases']} cases)")
     print()

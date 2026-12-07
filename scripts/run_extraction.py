@@ -1,6 +1,7 @@
 """Manual smoke script — calls the live Gemini API. Run directly:
     python -m tests.test_gemini_extraction
 Guarded so pytest collection doesn't fire a real (quota-consuming) API call."""
+
 import time
 
 if __name__ == "__main__":
