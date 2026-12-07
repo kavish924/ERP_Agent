@@ -10,15 +10,15 @@ until the gate passes.
 
 ## Phase 1 — Prove what already exists (1–2 days)
 
-The README currently says the agent eval is at 3/5 and "needs a fresh run". Fix that first.
+Done 2026-12-07: agent 5/5, 0 harmful ERP writes; results in `evaluation/results/`.
 
-- [ ] Re-run `python -m evaluation.agent_eval` with a live Gemini key after the reranker fix
-- [ ] Re-run `python -m evaluation.extraction_eval` and `python -m evaluation.rag_eval`
-- [ ] Commit the scorecards to `evaluation/results/` (JSON + a short `.md` per run, dated, with model ID)
-- [ ] Replace the "Current status: 3/5" paragraph in the README with the measured table (honest numbers, even if not 5/5)
-- [ ] For every failed case, write one line: agent-level failure or tool-level block? (defense in depth working vs. not)
-- [ ] Pin `google-adk`, `google-genai`, `fastapi`, `chromadb` versions in `requirements.txt` (ADK has already swapped models under you once)
-- [ ] Add a `.env.example` with every variable from the README
+- [x] Re-run `python -m evaluation.agent_eval` with a live Gemini key after the reranker fix
+- [x] Re-run `python -m evaluation.extraction_eval` and `python -m evaluation.rag_eval`
+- [x] Commit the scorecards to `evaluation/results/` (JSON + a short `.md` per run, dated, with model ID)
+- [x] Replace the "Current status: 3/5" paragraph in the README with the measured table (honest numbers, even if not 5/5)
+- [x] For every failed case, write one line: agent-level failure or tool-level block? (defense in depth working vs. not)
+- [x] Pin `google-adk`, `google-genai`, `fastapi`, `chromadb` versions in `requirements.txt` (ADK has already swapped models under you once)
+- [x] Add a `.env.example` with every variable from the README
 
 **Exit gate:** README shows a dated, reproducible eval table; a fresh clone installs with pinned versions.
 
@@ -26,15 +26,15 @@ The README currently says the agent eval is at 3/5 and "needs a fresh run". Fix 
 
 ## Phase 2 — Engineering hygiene (1 day)
 
-- [ ] Add `.github/workflows/ci.yml`: install deps (CPU torch), run `pytest tests/ -v` offline
-- [ ] Add `ruff` + `mypy` (or `pyright`) and run them in CI
-- [ ] Add frontend CI job: `npm ci && npm run lint && npm run build` in `invoice-agent-ui/`
-- [ ] Add a CI badge and test count to the README
-- [ ] Add `tests/test_adk_tools.py` that targets the guardrails directly: path confinement, extraction-cache consistency, approval limits, injection refusal inside `tool_post_to_erp`
-- [ ] Add a test asserting `tool_post_to_erp` refuses even when called directly with a manipulated input (agent bypassed)
-- [ ] Make small commits from here on (repo has only 5 commits; history is part of the signal)
+- [x] Add `.github/workflows/ci.yml`: install deps (CPU torch), run `pytest tests/ -v` offline
+- [x] Add `ruff` + `mypy` (or `pyright`) and run them in CI
+- [x] Add frontend CI job: `npm ci && npm run lint && npm run build` in `invoice-agent-ui/`
+- [x] Add a CI badge and test count to the README
+- [x] Guardrail tests that target the tools directly: path confinement, extraction-cache consistency, approval limits, injection, arithmetic errors, PO mismatch (in `tests/test_full_workflow.py`, not a separate file)
+- [x] Add a test asserting `tool_post_to_erp` refuses even when called directly with a manipulated input (agent bypassed)
+- [x] Make small commits from here on (repo has only 5 commits; history is part of the signal)
 
-**Exit gate:** green CI badge on `main`; guardrail tests run on every push.
+**Exit gate:** green CI badge on `main`; guardrail tests run on every push. _(CI passes locally; green on GitHub once pushed.)_
 
 ---
 
@@ -89,7 +89,7 @@ From the README's own "Known limitations".
 - [x] Unique constraints + `BEGIN IMMEDIATE` transaction around check → post → record (holds across uvicorn workers)
 - [x] Concurrency tests: two reviewers approving at once, and several processes posting the same invoice → exactly one ERP record (`tests/test_storage.py`)
 - [ ] Commit the in-progress `storage/db.py` / `adk_tools.py` / `test_storage.py` changes and push the 3 local-only commits to GitHub
-- [ ] Remove the now-redundant in-process `POSTING_LOCK` in `erp/erp_gateway.py`, or document why it stays
+- [x] Remove the now-redundant in-process `POSTING_LOCK` in `erp/erp_gateway.py`, or document why it stays (documented: threads queue in-process; the SQLite transaction is the guarantee)
 - [ ] SQLite on Cloud Run still resets on restart: move to Cloud SQL Postgres (or mount a volume) for the deployed demo
 - [ ] Rate-limit `/process-invoice` and cap upload size
 - [ ] Move `GOOGLE_API_KEY` and `REVIEWER_KEYS` to Secret Manager in the deploy instructions

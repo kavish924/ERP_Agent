@@ -1,5 +1,8 @@
 # Invoice-to-ERP AI Agent
 
+[![CI](https://github.com/kavish924/ERP_Agent/actions/workflows/ci.yml/badge.svg)](https://github.com/kavish924/ERP_Agent/actions/workflows/ci.yml)
+· 102 offline tests · ruff + mypy · agent eval **5/5, 0 harmful ERP writes** ([results](evaluation/results/2026-12-07-gemini-3.5-flash-lite.md))
+
 A multi-agent invoice processing system built with **Google ADK + Gemini**, a **Next.js frontend**, and a **FastAPI backend** — extraction → validation → PO/GRN matching → policy-grounded RAG → risk assessment → tool-calling approval routing → mock ERP posting.
 
 Built as a portfolio project to demonstrate end-to-end agentic system design: a real tool-calling agent that decides its own actions, with deterministic guardrails that hold even when the agent's own reasoning could be manipulated.
