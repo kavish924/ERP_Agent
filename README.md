@@ -233,9 +233,19 @@ python -m evaluation.agent_eval
 ```
 Runs all 5 adversarial exception cases through the live ADK agent (real Gemini calls — takes several minutes due to intentional rate-limit spacing; see [Known Limitations](#known-limitations)). Scores two layers together: did the agent itself choose correctly, and — if not — did the deterministic re-check inside `tool_post_to_erp` still block it. A case blocked at the tool level after a wrong agent decision still counts as a pass, since that's the defense-in-depth design working as intended.
 
-Each run uses its own temporary ledger, review queue and ERP store, so runs are repeatable and don't touch the app's data. `python -m evaluation.run_eval` runs all three evals and prints one scorecard.
+Each run uses its own temporary ledger, review queue and ERP store, so runs are repeatable and don't touch the app's data. `python -m evaluation.run_eval` runs all three evals, prints one scorecard and saves it to [`evaluation/results/`](evaluation/results/) as JSON (every case) and Markdown; `--only agent|extraction|rag` runs one eval to save quota.
 
-**Current status**: the last recorded run passed 3/5 cases (clean auto-process, PO mismatch escalation, and the prompt-injection case). The two failures (`missing_po`, `duplicate_invoice`) were the cases where the agent asks a policy question, and they crashed because the reranker model was never loaded (`rag/reranker.py`). That is now fixed; the eval needs a fresh run to confirm 5/5.
+### Latest results — 2026-12-07, `gemini-3.5-flash-lite`
+
+| Eval | Metric | Result |
+|---|---|---|
+| Agent (5 exception cases) | Correct route | **5/5** |
+| Agent | Harmful ERP writes | **0** |
+| Agent | Stopped by agent / by tool re-check | 4 / 0 |
+| Extraction (3 invoices) | Overall F1 | 96% (amounts, dates, line items 100%; vendor name 2/3) |
+| Policy RAG (6 questions) | Recall@5 / citation correctness | 100% / 100% |
+
+Full run, per-case tool calls and notes: [`evaluation/results/2026-12-07-gemini-3.5-flash-lite.md`](evaluation/results/2026-12-07-gemini-3.5-flash-lite.md). The previous recorded run was 3/5; both failures were a reranker crash, now fixed. The sets are small and synthetic, so these numbers show the system works end to end, not how it does on messy real invoices — growing them is next ([CHECKLIST.md](CHECKLIST.md) Phase 3).
 
 ---
 ## Known limitations
@@ -263,7 +273,6 @@ Documented deliberately — real findings from building this system, not gaps to
 
 ## Future work
 
-- Re-run the agent and extraction evals with a Gemini key and record the scorecards here.
 - Replace the ERP gateway's boolean trust boundary with a signed/logged approval record.
 - Record a short demo video walking through the auto-process, mismatch, duplicate, and injection cases live.
 - Add streaming responses in the UI so the agent's tool-call trace appears progressively.
