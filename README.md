@@ -104,28 +104,13 @@ python -m venv .venv
 # source .venv/bin/activate     # Mac/Linux
 
 pip install --upgrade pip
-pip install -r requirements.txt
+pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu   # CPU-only, much smaller
+pip install -r requirements-dev.txt     # runtime deps (pinned) + pytest; or requirements.txt for runtime only
+
+cp .env.example .env                    # then fill in GOOGLE_API_KEY and REVIEWER_KEYS
 ```
 
-`.env`:
-```dotenv
-GOOGLE_API_KEY=your_gemini_api_key_here
-GEMINI_MODEL_ID=gemini-3.5-flash-lite
-
-EMBEDDING_MODEL_ID=BAAI/bge-base-en-v1.5
-RERANKER_MODEL_ID=BAAI/bge-reranker-base
-CHROMA_PERSIST_DIR=./data/chroma
-
-LOG_LEVEL=INFO
-
-# Review queue login: comma-separated name:key pairs. Reviewers enter their key in the
-# Review Queue tab; the name is recorded on every approval/rejection. With no keys set,
-# the review endpoints refuse all requests.
-REVIEWER_KEYS=alice:<long-random-key>,bob:<another-key>
-
-# Frontend URLs allowed to call the API (comma-separated). Defaults to the local dev server.
-ALLOWED_ORIGINS=http://localhost:3000
-```
+Every setting is listed with a comment in [`.env.example`](.env.example). Reviewers enter their key in the Review Queue tab; the name is recorded on every approval/rejection. With no `REVIEWER_KEYS` set, the review endpoints refuse all requests.
 
 Generate a reviewer key with `python -c "import secrets; print(secrets.token_urlsafe(24))"`.
 

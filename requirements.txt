@@ -1,20 +1,26 @@
-# Agent + LLM (Gemini via Google ADK)
-google-adk
-google-genai
+# Runtime dependencies, pinned to the versions the tests and evals were last run with.
+# Install CPU-only torch first (see Dockerfile); sentence-transformers otherwise pulls the CUDA build:
+#   pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+# Dev tools (pytest, ruff, mypy) are in requirements-dev.txt.
+
+# Agent + LLM (Gemini via Google ADK). Pinned: ADK has changed its default-model policy
+# between releases, which silently swapped the model under this app once.
+google-adk==2.15.1
+google-genai==2.34.0
 
 # API server
-fastapi
-uvicorn
-python-multipart          # required by FastAPI for UploadFile
+fastapi==0.165.0
+uvicorn==0.55.0
+python-multipart==0.0.34  # required by FastAPI for UploadFile
 
 # Config / schemas
-python-dotenv>=1.0.1
-pydantic>=2.9.2
+python-dotenv==1.2.4
+pydantic==2.14.4
 
 # RAG: embeddings + reranker (pulls in torch/transformers), vector store, sparse retrieval
 sentence-transformers==3.2.1
-chromadb>=1.0,<2          # 0.5.x needs a C++ compiler on Windows (chroma-hnswlib); 1.x ships wheels
+chromadb==1.5.9           # 0.5.x needs a C++ compiler on Windows (chroma-hnswlib); 1.x ships wheels
 rank-bm25==0.2.2
 
-# Tests
-pytest==8.3.3
+# Sample invoice generation (scripts/generate_sample_invoices.py)
+pillow==13.0.0
