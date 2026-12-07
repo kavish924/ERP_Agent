@@ -111,6 +111,76 @@ def test_invoices_at_or_over_500_are_never_auto_processed(monkeypatch, invoice_i
         adk_tools.tool_post_to_erp(invoice_image)
 
 
+@pytest.mark.parametrize("overrides", [
+    # line 1 says 10 x 4.50 = 50.00
+    {"line_items": [
+        InvoiceLine(description="Copy Paper Ream", quantity=10, unit_price=4.50, line_total=50.0),
+        InvoiceLine(description="Stapler", quantity=2, unit_price=12.00, line_total=24.0),
+        InvoiceLine(description="Ink Cartridge", quantity=3, unit_price=22.50, line_total=67.5),
+    ], "subtotal": 141.5, "grand_total": 152.42},
+    # subtotal + tax (136.50 + 10.92) printed as 157.42
+    {"grand_total": 157.42},
+], ids=["line_total_wrong", "grand_total_wrong"])
+def test_arithmetic_errors_are_refused_at_tool_level(monkeypatch, invoice_image, overrides):
+    """Nothing else is wrong (no injection, not a duplicate, under $500): the arithmetic
+    check alone must stop the post, even if the agent calls tool_post_to_erp."""
+    _use_invoice(monkeypatch, _clean_invoice(invoice_number="INV-MATH-1", **overrides))
+
+    assessment = adk_tools.extract_and_assess_invoice(invoice_image)
+    assert assessment["validation_valid"] is False
+    assert "validation_failed" in assessment["risk_flags"]
+    with pytest.raises(PermissionError):
+        adk_tools.tool_post_to_erp(invoice_image)
+
+
+@pytest.mark.parametrize("line", [
+    InvoiceLine(description="Copy Paper Ream", quantity=12, unit_price=4.50, line_total=54.0),  # qty +20%
+    InvoiceLine(description="Copy Paper Ream", quantity=10, unit_price=4.95, line_total=49.5),  # price +10%
+], ids=["quantity_over_tolerance", "price_over_tolerance"])
+def test_po_mismatch_outside_tolerance_is_refused_at_tool_level(monkeypatch, invoice_image, line):
+    rest = [
+        InvoiceLine(description="Stapler", quantity=2, unit_price=12.00, line_total=24.0),
+        InvoiceLine(description="Ink Cartridge", quantity=3, unit_price=22.50, line_total=67.5),
+    ]
+    subtotal = round(line.line_total + 24.0 + 67.5, 2)
+    _use_invoice(monkeypatch, _clean_invoice(
+        invoice_number="INV-MISMATCH-1", line_items=[line, *rest],
+        subtotal=subtotal, grand_total=round(subtotal + 10.92, 2),
+    ))
+
+    assessment = adk_tools.extract_and_assess_invoice(invoice_image)
+    assert assessment["validation_valid"] is True
+    assert assessment["match_matched"] is False
+    assert assessment["mismatches"]
+    with pytest.raises(PermissionError):
+        adk_tools.tool_post_to_erp(invoice_image)
+
+
+def test_approving_a_review_task_posts_exactly_the_invoice_the_agent_saw(monkeypatch, invoice_image):
+    """The review task stores the extraction the agent was shown, so a human approval
+    posts that data, not a fresh (possibly different) Gemini reading."""
+    from erp import mock_erp
+    from review.review_queue import approve_task
+
+    seen = _clean_invoice(invoice_number="INV-REVIEW-1", po_number=None)
+    _use_invoice(monkeypatch, seen)
+    task = adk_tools.create_human_review_task(invoice_image, "missing PO")
+
+    def must_not_extract(*args, **kwargs):
+        raise AssertionError("approval must not re-extract the invoice")
+    monkeypatch.setattr(adk_tools, "extract_invoice", must_not_extract)
+    adk_tools._EXTRACTION_CACHE.clear()
+
+    result = approve_task(task["task_id"], "alice")
+
+    posted = mock_erp.get_all_posted()
+    assert len(posted) == 1
+    (record,) = posted.values()
+    assert record["erp_id"] == result["erp_id"]
+    assert record["invoice_number"] == "INV-REVIEW-1"
+    assert record["grand_total"] == seen.grand_total
+
+
 # --- tool paths -------------------------------------------------------------
 
 @pytest.mark.parametrize("path", [
