@@ -20,6 +20,7 @@ import logging
 import os
 import sqlite3
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -86,12 +87,32 @@ def _connect() -> sqlite3.Connection:
     if key not in _initialised:
         with _init_lock:
             if key not in _initialised:
-                # WAL lets readers keep reading while one writer holds the lock.
-                conn.execute("PRAGMA journal_mode = WAL")
-                conn.executescript(SCHEMA)
+                _create_schema(conn)
                 _import_legacy_json(conn, Path(os.environ.get("LEGACY_DATA_DIR") or path.parent))
                 _initialised.add(key)
     return conn
+
+
+def _create_schema(conn: sqlite3.Connection) -> None:
+    """Switch to WAL and create the tables, once per database file.
+
+    _init_lock only covers threads in this process. When several server processes open a
+    fresh database at the same moment, SQLite can refuse the journal-mode switch with an
+    immediate "database is locked" instead of waiting out the busy timeout, so retry
+    briefly. WAL is stored in the file, so after the first process sets it the others
+    skip the switch entirely."""
+    deadline = time.monotonic() + BUSY_TIMEOUT_SECONDS
+    while True:
+        try:
+            # WAL lets readers keep reading while one writer holds the lock.
+            if conn.execute("PRAGMA journal_mode").fetchone()[0].lower() != "wal":
+                conn.execute("PRAGMA journal_mode = WAL")
+            conn.executescript(SCHEMA)
+            return
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc) or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
 
 
 # --- one-time import of the JSON files this database replaced -----------------------
