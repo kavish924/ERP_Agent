@@ -5,6 +5,7 @@ fused with reciprocal rank fusion (RRF). Reranking happens in reranker.py after 
 Reads config directly from environment (no app.config dependency — that module was
 removed when the project moved from Gradio to the ADK/Next.js architecture).
 """
+
 import os
 from dataclasses import dataclass, field
 
@@ -86,8 +87,7 @@ def build_index() -> int:
         embeddings=embeddings,
         documents=texts,
         metadatas=[
-            {"doc_title": c["doc_title"], "version": c["version"], "heading": c["heading"]}
-            for c in chunks
+            {"doc_title": c["doc_title"], "version": c["version"], "heading": c["heading"]} for c in chunks
         ],
     )
 
@@ -108,19 +108,22 @@ def dense_retrieve(query: str, k: int = 10) -> list[PolicyChunk]:
     chunks = []
     for i in range(len(results["ids"][0])):
         meta = results["metadatas"][0][i]
-        chunks.append(PolicyChunk(
-            chunk_id=results["ids"][0][i],
-            text=results["documents"][0][i],
-            doc_title=meta["doc_title"],
-            version=meta["version"],
-            score=1.0 - results["distances"][0][i],
-            metadata=meta,
-        ))
+        chunks.append(
+            PolicyChunk(
+                chunk_id=results["ids"][0][i],
+                text=results["documents"][0][i],
+                doc_title=meta["doc_title"],
+                version=meta["version"],
+                score=1.0 - results["distances"][0][i],
+                metadata=meta,
+            )
+        )
     return chunks
 
 
 def sparse_retrieve(query: str, k: int = 10) -> list[PolicyChunk]:
     _ensure_bm25_index()
+    assert _bm25 is not None  # set by _ensure_bm25_index()
 
     tokenized_query = query.lower().split()
     scores = _bm25.get_scores(tokenized_query)
@@ -129,14 +132,16 @@ def sparse_retrieve(query: str, k: int = 10) -> list[PolicyChunk]:
     chunks = []
     for i in ranked_idx:
         c = _bm25_corpus_chunks[i]
-        chunks.append(PolicyChunk(
-            chunk_id=c["chunk_id"],
-            text=c["text"],
-            doc_title=c["doc_title"],
-            version=c["version"],
-            score=float(scores[i]),
-            metadata={"heading": c["heading"]},
-        ))
+        chunks.append(
+            PolicyChunk(
+                chunk_id=c["chunk_id"],
+                text=c["text"],
+                doc_title=c["doc_title"],
+                version=c["version"],
+                score=float(scores[i]),
+                metadata={"heading": c["heading"]},
+            )
+        )
     return chunks
 
 

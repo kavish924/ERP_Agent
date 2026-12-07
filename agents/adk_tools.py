@@ -2,14 +2,14 @@ import re
 from collections import OrderedDict
 from pathlib import Path
 
+from erp.erp_gateway import post_invoice_to_erp, posting_guard
 from extraction.gemini_extractor import extract_invoice
 from extraction.utils import hash_file
-from validation.validators import run_all_validators
 from matching.po_grn_matcher import match_invoice
-from risk.duplicate_check import check_duplicate, record_processed
-from review.review_queue import create_review_task
-from erp.erp_gateway import post_invoice_to_erp, posting_guard
 from rag.policy_qa import answer_policy_question
+from review.review_queue import create_review_task
+from risk.duplicate_check import check_duplicate, record_processed
+from validation.validators import run_all_validators
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -111,7 +111,11 @@ def _assess(invoice) -> dict:
 
     if is_duplicate or injection_flags:
         risk_level = "high"
-    elif not match_result.matched or not validation_result.is_valid or invoice.grand_total >= AUTO_PROCESS_LIMIT:
+    elif (
+        not match_result.matched
+        or not validation_result.is_valid
+        or invoice.grand_total >= AUTO_PROCESS_LIMIT
+    ):
         risk_level = "medium"
     else:
         risk_level = "low"

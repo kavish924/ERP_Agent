@@ -14,14 +14,15 @@ Why SQLite rather than the JSON files it replaces:
 The path comes from APP_DB_PATH (default data/app.db). Tests and the eval harness point
 DB_PATH at a temporary file.
 """
+
 import json
 import logging
 import os
 import sqlite3
 import threading
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
 
 DB_PATH = Path(os.environ.get("APP_DB_PATH") or Path(__file__).resolve().parent.parent / "data" / "app.db")
 
@@ -115,10 +116,19 @@ def _import_legacy_json(conn: sqlite3.Connection, legacy_dir: Path) -> None:
                     "INSERT OR IGNORE INTO review_tasks (task_id, vendor_name, invoice_number, po_number, "
                     "grand_total, reason, status, invoice_json, reviewed_by, reviewed_at, erp_id) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (t["task_id"], t["vendor_name"], t["invoice_number"], t.get("po_number"),
-                     t["grand_total"], t["reason"], t.get("status", "pending"),
-                     json.dumps(t["invoice"]) if t.get("invoice") else None,
-                     t.get("reviewed_by"), t.get("reviewed_at"), t.get("erp_id")),
+                    (
+                        t["task_id"],
+                        t["vendor_name"],
+                        t["invoice_number"],
+                        t.get("po_number"),
+                        t["grand_total"],
+                        t["reason"],
+                        t.get("status", "pending"),
+                        json.dumps(t["invoice"]) if t.get("invoice") else None,
+                        t.get("reviewed_by"),
+                        t.get("reviewed_at"),
+                        t.get("erp_id"),
+                    ),
                 )
         if "processed_invoices.json" in sources and _is_empty(conn, "processed_invoices"):
             for r in json.loads(sources["processed_invoices.json"].read_text()):
@@ -126,11 +136,17 @@ def _import_legacy_json(conn: sqlite3.Connection, legacy_dir: Path) -> None:
                 conn.execute(
                     "INSERT OR IGNORE INTO processed_invoices (vendor_key, invoice_key, total_cents, "
                     "source_document_hash) VALUES (?, ?, ?, ?)",
-                    (r["vendor_name"], r["invoice_number"], round(float(r["grand_total"]) * 100),
-                     r.get("source_document_hash")),
+                    (
+                        r["vendor_name"],
+                        r["invoice_number"],
+                        round(float(r["grand_total"]) * 100),
+                        r.get("source_document_hash"),
+                    ),
                 )
         if "erp_posted_invoices.json" in sources and _is_empty(conn, "erp_postings"):
-            for idempotency_key, record in json.loads(sources["erp_posted_invoices.json"].read_text()).items():
+            for idempotency_key, record in json.loads(
+                sources["erp_posted_invoices.json"].read_text()
+            ).items():
                 record = dict(record)
                 erp_id = record.pop("erp_id")
                 conn.execute(
@@ -145,7 +161,9 @@ def _import_legacy_json(conn: sqlite3.Connection, legacy_dir: Path) -> None:
 
     for source in sources.values():
         source.replace(source.with_name(source.name + ".imported"))
-        log.warning("Imported %s into %s; the original is kept as %s.imported", source.name, DB_PATH, source.name)
+        log.warning(
+            "Imported %s into %s; the original is kept as %s.imported", source.name, DB_PATH, source.name
+        )
 
 
 def _is_empty(conn: sqlite3.Connection, table: str) -> bool:

@@ -2,10 +2,10 @@ import asyncio
 import logging
 import os
 import secrets
-import time
-from contextlib import asynccontextmanager
 import shutil
+import time
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -55,6 +55,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="Invoice-to-ERP Agent API", lifespan=lifespan)
 
+
 def _allowed_origins() -> list[str]:
     """ALLOWED_ORIGINS in .env: comma-separated frontend URLs, e.g. your Vercel domain.
     Defaults to the local dev server."""
@@ -81,7 +82,7 @@ runner = Runner(agent=root_agent, app_name=APP_NAME, session_service=session_ser
 
 async def _run_agent(prompt: str) -> dict:
     user_id = "web-user"
-    session_id = str(uuid.uuid4())  
+    session_id = str(uuid.uuid4())
     await session_service.create_session(app_name=APP_NAME, user_id=user_id, session_id=session_id)
 
     message = types.Content(role="user", parts=[types.Part(text=prompt)])
@@ -92,20 +93,24 @@ async def _run_agent(prompt: str) -> dict:
     async for event in runner.run_async(user_id=user_id, session_id=session_id, new_message=message):
         if event.content and event.content.parts:
             for part in event.content.parts:
-                if getattr(part, "text", None):
+                if part.text:
                     final_text = part.text
-                if getattr(part, "function_call", None):
-                    trace.append({
-                        "type": "tool_call",
-                        "name": part.function_call.name,
-                        "args": dict(part.function_call.args),
-                    })
-                if getattr(part, "function_response", None):
-                    trace.append({
-                        "type": "tool_result",
-                        "name": part.function_response.name,
-                        "result": part.function_response.response,
-                    })
+                if call := part.function_call:
+                    trace.append(
+                        {
+                            "type": "tool_call",
+                            "name": call.name,
+                            "args": dict(call.args or {}),
+                        }
+                    )
+                if response := part.function_response:
+                    trace.append(
+                        {
+                            "type": "tool_result",
+                            "name": response.name,
+                            "result": response.response,
+                        }
+                    )
 
     return {"summary": final_text, "trace": trace}
 
@@ -128,7 +133,9 @@ def _safe_upload_path(client_filename: str | None) -> Path:
     an allowed image type; the name itself is a fresh UUID, so uploads can't collide."""
     suffix = Path(client_filename or "").suffix.lower()
     if suffix not in ALLOWED_UPLOAD_SUFFIXES:
-        raise HTTPException(400, f"Unsupported file type '{suffix or 'none'}'. Upload a PNG, JPEG or WebP image.")
+        raise HTTPException(
+            400, f"Unsupported file type '{suffix or 'none'}'. Upload a PNG, JPEG or WebP image."
+        )
     return UPLOAD_DIR / f"{uuid.uuid4().hex}{suffix}"
 
 
@@ -197,7 +204,7 @@ def approve(payload: ReviewAction, reviewer: str = Depends(require_reviewer)):
     try:
         return approve_task(payload.task_id, reviewer)
     except ReviewError as e:
-        raise HTTPException(e.status, str(e))
+        raise HTTPException(e.status, str(e)) from e
 
 
 @app.post("/api/review-queue/reject")
@@ -205,7 +212,7 @@ def reject(payload: ReviewAction, reviewer: str = Depends(require_reviewer)):
     try:
         return reject_task(payload.task_id, reviewer)
     except ReviewError as e:
-        raise HTTPException(e.status, str(e))
+        raise HTTPException(e.status, str(e)) from e
 
 
 @app.get("/api/health")

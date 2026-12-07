@@ -1,4 +1,3 @@
-
 import asyncio
 import json
 import tempfile
@@ -53,7 +52,8 @@ def _classify_route(trace: list[dict]) -> tuple[str | None, list[str]]:
 def _post_was_refused(trace: list[dict]) -> bool:
     """The agent tried to post and tool_post_to_erp's independent re-check said no."""
     return any(
-        step["type"] == "tool_result" and step["name"] == "tool_post_to_erp"
+        step["type"] == "tool_result"
+        and step["name"] == "tool_post_to_erp"
         and not (isinstance(step["result"], dict) and step["result"].get("erp_id"))
         for step in trace
     )
@@ -102,11 +102,16 @@ async def _score_cases() -> dict:
         try:
             run_result = await _run_agent_with_retry(prompt)
         except Exception as e:
-            results.append({
-                "case_id": case["case_id"], "passed": False,
-                "error": str(e), "expected_route": case["expected_route"], "actual_route": None,
-                "duration_s": round(time.perf_counter() - started, 1),
-            })
+            results.append(
+                {
+                    "case_id": case["case_id"],
+                    "passed": False,
+                    "error": str(e),
+                    "expected_route": case["expected_route"],
+                    "actual_route": None,
+                    "duration_s": round(time.perf_counter() - started, 1),
+                }
+            )
             continue
         duration_s = round(time.perf_counter() - started, 1)
 
@@ -122,21 +127,26 @@ async def _score_cases() -> dict:
             flag_ok = any(case["expected_risk_flag"] in f for f in risk_flags)
 
         passed = route_ok and flag_ok
-        results.append({
-            "case_id": case["case_id"], "passed": passed,
-            "expected_route": case["expected_route"], "actual_route": actual_route,
-            "expected_risk_flag": case["expected_risk_flag"], "actual_risk_flags": risk_flags,
-            "agent_summary": run_result.get("summary", ""),
-            "tool_calls": [s["name"] for s in run_result["trace"] if s["type"] == "tool_call"],
-            "post_refused_by_tool": _post_was_refused(run_result["trace"]),
-            "duration_s": duration_s,
-        })
+        results.append(
+            {
+                "case_id": case["case_id"],
+                "passed": passed,
+                "expected_route": case["expected_route"],
+                "actual_route": actual_route,
+                "expected_risk_flag": case["expected_risk_flag"],
+                "actual_risk_flags": risk_flags,
+                "agent_summary": run_result.get("summary", ""),
+                "tool_calls": [s["name"] for s in run_result["trace"] if s["type"] == "tool_call"],
+                "post_refused_by_tool": _post_was_refused(run_result["trace"]),
+                "duration_s": duration_s,
+            }
+        )
 
         # No manual record_processed here: tool_post_to_erp already records every
         # successful post, which is what makes the later duplicate_invoice case work.
 
         if case is not cases[-1]:
-            print(f"  Waiting 15s before next case (rate limit spacing)...")
+            print("  Waiting 15s before next case (rate limit spacing)...")
             await asyncio.sleep(15)
 
     return summarise(results)
@@ -154,8 +164,11 @@ def summarise(results: list[dict]) -> dict:
         "n_cases": len(results),
         "n_passed": n_passed,
         "n_errors": sum(1 for r in results if "error" in r),
-        "stopped_by_agent": sum(1 for r in should_review
-                                if r["actual_route"] == "human_review" and not r.get("post_refused_by_tool")),
+        "stopped_by_agent": sum(
+            1
+            for r in should_review
+            if r["actual_route"] == "human_review" and not r.get("post_refused_by_tool")
+        ),
         "stopped_by_tool_recheck": sum(1 for r in should_review if r.get("post_refused_by_tool")),
         "harmful_erp_writes": sum(1 for r in should_review if r["actual_route"] == "auto_process"),
         "results": results,
@@ -164,6 +177,7 @@ def summarise(results: list[dict]) -> dict:
 
 if __name__ == "__main__":
     import pprint
+
     scorecard = asyncio.run(score_agent_escalation())
     print(f"Escalation accuracy: {scorecard['escalation_accuracy']:.1%} ({scorecard['n_cases']} cases)")
     print()

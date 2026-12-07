@@ -1,5 +1,6 @@
 """The SQLite storage layer: constraints, rollback, and guarantees across threads and
 processes that the old JSON files and in-process lock couldn't give."""
+
 import json
 import sqlite3
 import subprocess
@@ -23,9 +24,16 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 def _invoice(number="INV-DB-1", total=110.0):
     return ExtractedInvoice(
-        vendor_name="Acme", invoice_number=number, subtotal=total - 10, tax_total=10.0, grand_total=total,
-        line_items=[InvoiceLine(description="Widget", quantity=1, unit_price=total - 10, line_total=total - 10)],
-        extraction_model="test", source_document_hash="h",
+        vendor_name="Acme",
+        invoice_number=number,
+        subtotal=total - 10,
+        tax_total=10.0,
+        grand_total=total,
+        line_items=[
+            InvoiceLine(description="Widget", quantity=1, unit_price=total - 10, line_total=total - 10)
+        ],
+        extraction_model="test",
+        source_document_hash="h",
     )
 
 
@@ -87,6 +95,7 @@ def test_failed_approval_leaves_the_task_pending(monkeypatch):
 
     def erp_down(invoice, authorized):
         raise ConnectionError("ERP unavailable")
+
     monkeypatch.setattr("erp.erp_gateway.post_invoice_to_erp", erp_down)
 
     with pytest.raises(ConnectionError):
@@ -110,8 +119,14 @@ def test_several_server_processes_posting_the_same_invoice_create_one_record():
     process; the database's write lock covers them all."""
     env = {**__import__("os").environ, "APP_DB_PATH": str(db.DB_PATH), "PYTHONPATH": str(PROJECT_ROOT)}
     procs = [
-        subprocess.Popen([sys.executable, "-c", _POST_FROM_ANOTHER_PROCESS], cwd=PROJECT_ROOT, env=env,
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        subprocess.Popen(
+            [sys.executable, "-c", _POST_FROM_ANOTHER_PROCESS],
+            cwd=PROJECT_ROOT,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
         for _ in range(4)
     ]
     results = []
@@ -126,6 +141,7 @@ def test_several_server_processes_posting_the_same_invoice_create_one_record():
 
 
 # --- model preloading at startup ---------------------------------------------
+
 
 def test_models_load_once_at_startup(monkeypatch):
     calls = []
@@ -148,6 +164,7 @@ def test_startup_preload_can_be_switched_off(monkeypatch):
 def test_a_failed_preload_does_not_stop_the_server(monkeypatch):
     def broken():
         raise OSError("model download failed")
+
     monkeypatch.setattr(api_server, "_warm_models", broken)
     monkeypatch.delenv("WARM_MODELS", raising=False)
     with TestClient(api_server.app) as client:
@@ -155,6 +172,7 @@ def test_a_failed_preload_does_not_stop_the_server(monkeypatch):
 
 
 # --- import of the pre-SQLite JSON files --------------------------------------------
+
 
 def _fresh_db(monkeypatch, tmp_path):
     """Point at a database file that hasn't been opened yet, beside the legacy files."""
@@ -168,19 +186,44 @@ def _fresh_db(monkeypatch, tmp_path):
 def test_json_state_from_before_sqlite_is_imported_once(monkeypatch, tmp_path):
     state = _fresh_db(monkeypatch, tmp_path)
     old = _invoice("INV-OLD", total=147.42)
-    (state / "processed_invoices.json").write_text(json.dumps([
-        {"vendor_name": "acme", "invoice_number": "inv-old", "grand_total": 147.42, "source_document_hash": "h"},
-    ]))
+    (state / "processed_invoices.json").write_text(
+        json.dumps(
+            [
+                {
+                    "vendor_name": "acme",
+                    "invoice_number": "inv-old",
+                    "grand_total": 147.42,
+                    "source_document_hash": "h",
+                },
+            ]
+        )
+    )
     from erp.erp_gateway import compute_idempotency_key
+
     key = compute_idempotency_key(old)
-    (state / "erp_posted_invoices.json").write_text(json.dumps({
-        key: {"erp_id": "MOCK-000007", **old.model_dump(mode="json")},
-    }))
-    (state / "review_tasks.json").write_text(json.dumps([
-        {"task_id": "REVIEW-old00001", "vendor_name": "Acme", "invoice_number": "INV-Q", "po_number": None,
-         "grand_total": 250.0, "reason": "no PO number", "status": "pending",
-         "invoice": _invoice("INV-Q", total=250.0).model_dump(mode="json")},
-    ]))
+    (state / "erp_posted_invoices.json").write_text(
+        json.dumps(
+            {
+                key: {"erp_id": "MOCK-000007", **old.model_dump(mode="json")},
+            }
+        )
+    )
+    (state / "review_tasks.json").write_text(
+        json.dumps(
+            [
+                {
+                    "task_id": "REVIEW-old00001",
+                    "vendor_name": "Acme",
+                    "invoice_number": "INV-Q",
+                    "po_number": None,
+                    "grand_total": 250.0,
+                    "reason": "no PO number",
+                    "status": "pending",
+                    "invoice": _invoice("INV-Q", total=250.0).model_dump(mode="json"),
+                },
+            ]
+        )
+    )
 
     assert duplicate_check.check_duplicate(old)
     assert [t["task_id"] for t in review_queue.get_pending_tasks()] == ["REVIEW-old00001"]
@@ -193,16 +236,22 @@ def test_json_state_from_before_sqlite_is_imported_once(monkeypatch, tmp_path):
     assert review_queue.approve_task("REVIEW-old00001", "alice")["status"] == "approved"
 
     assert sorted(p.name for p in state.glob("*.json*")) == [
-        "erp_posted_invoices.json.imported", "processed_invoices.json.imported", "review_tasks.json.imported",
+        "erp_posted_invoices.json.imported",
+        "processed_invoices.json.imported",
+        "review_tasks.json.imported",
     ]
 
 
 def test_legacy_import_never_overwrites_existing_rows(monkeypatch, tmp_path):
     state = _fresh_db(monkeypatch, tmp_path)
     duplicate_check.record_processed(_invoice("INV-SQLITE"))  # creates the db, no legacy files yet
-    (state / "processed_invoices.json").write_text(json.dumps([
-        {"vendor_name": "acme", "invoice_number": "inv-legacy", "grand_total": 110.0},
-    ]))
+    (state / "processed_invoices.json").write_text(
+        json.dumps(
+            [
+                {"vendor_name": "acme", "invoice_number": "inv-legacy", "grand_total": 110.0},
+            ]
+        )
+    )
     db._initialised.discard(str(db.DB_PATH))  # as on the next server start
 
     assert not duplicate_check.check_duplicate(_invoice("INV-LEGACY"))
@@ -210,6 +259,7 @@ def test_legacy_import_never_overwrites_existing_rows(monkeypatch, tmp_path):
 
 
 # --- auto-post holds the write lock only for the duplicate re-check -------------------
+
 
 def test_auto_post_assesses_before_taking_the_write_lock(monkeypatch, invoice_image):
     from agents import adk_tools
@@ -222,6 +272,7 @@ def test_auto_post_assesses_before_taking_the_write_lock(monkeypatch, invoice_im
     def assess(invoice):
         held.append(getattr(db._local, "conn", None) is not None)
         return real_assess(invoice)
+
     monkeypatch.setattr(adk_tools, "_assess", assess)
 
     adk_tools.tool_post_to_erp(invoice_image)
@@ -242,6 +293,7 @@ def test_auto_post_refuses_an_invoice_posted_while_it_was_assessed(monkeypatch, 
             post_invoice_to_erp(invoice, authorized=True)
             duplicate_check.record_processed(invoice)
         return result
+
     monkeypatch.setattr(adk_tools, "_assess", assess_then_someone_else_posts)
 
     with pytest.raises(PermissionError, match="another request"):

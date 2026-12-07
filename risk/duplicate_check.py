@@ -2,6 +2,7 @@
 invoice number and total. Stored in SQLite (storage/db.py) with a unique constraint on
 that key, so a lookup is one indexed query and a double-record is refused by the
 database itself."""
+
 from storage import db
 
 

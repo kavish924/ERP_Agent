@@ -3,9 +3,10 @@
 A decision is a single conditional UPDATE (... WHERE status = 'pending') inside a write
 transaction, so two reviewers deciding the same task at once can't both succeed, even
 from different server processes."""
+
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from storage import db
 
@@ -36,8 +37,15 @@ def create_review_task(invoice, reason: str) -> str:
         conn.execute(
             "INSERT INTO review_tasks (task_id, vendor_name, invoice_number, po_number, grand_total, reason, invoice_json) "
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (task_id, invoice.vendor_name, invoice.invoice_number, getattr(invoice, "po_number", None),
-             invoice.grand_total, reason, invoice_json),
+            (
+                task_id,
+                invoice.vendor_name,
+                invoice.invoice_number,
+                getattr(invoice, "po_number", None),
+                invoice.grand_total,
+                reason,
+                invoice_json,
+            ),
         )
     return task_id
 
@@ -76,7 +84,7 @@ def _decide(conn, task_id: str, status: str, reviewer: str, erp_id: str | None =
     cur = conn.execute(
         "UPDATE review_tasks SET status = ?, reviewed_by = ?, reviewed_at = ?, erp_id = ? "
         "WHERE task_id = ? AND status = 'pending'",
-        (status, reviewer, datetime.now(timezone.utc).isoformat(), erp_id, task_id),
+        (status, reviewer, datetime.now(UTC).isoformat(), erp_id, task_id),
     )
     if cur.rowcount != 1:
         # Only reachable if something changed the row inside our own transaction.
@@ -98,15 +106,21 @@ def approve_task(task_id: str, reviewer: str) -> dict:
         with db.transaction() as conn:
             row = _load_pending(conn, task_id)
             if not row["invoice_json"]:
-                raise ReviewError(409, "Task was created before invoices were stored with review tasks; "
-                                       "re-process the invoice to create a new task")
+                raise ReviewError(
+                    409,
+                    "Task was created before invoices were stored with review tasks; "
+                    "re-process the invoice to create a new task",
+                )
 
             invoice = ExtractedInvoice.model_validate(json.loads(row["invoice_json"]))
             erp_result = post_invoice_to_erp(invoice, authorized=True)
             record_processed(invoice)
             _decide(conn, task_id, "approved", reviewer, erp_id=erp_result["erp_id"])
-    return {"status": "approved", "erp_id": erp_result["erp_id"],
-            "duplicate_write_prevented": erp_result["duplicate_write_prevented"]}
+    return {
+        "status": "approved",
+        "erp_id": erp_result["erp_id"],
+        "duplicate_write_prevented": erp_result["duplicate_write_prevented"],
+    }
 
 
 def reject_task(task_id: str, reviewer: str) -> dict:

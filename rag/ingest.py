@@ -24,13 +24,15 @@ def load_policy_documents() -> list[dict]:
     for path in sorted(POLICY_DIR.glob("*.md")):
         raw = path.read_text(encoding="utf-8")
         meta, body = _parse_frontmatter(raw)
-        docs.append({
-            "id": path.stem,
-            "title": meta.get("title", path.stem),
-            "version": meta.get("version", "1.0"),
-            "effective_date": meta.get("effective_date", ""),
-            "content": body.strip(),
-        })
+        docs.append(
+            {
+                "id": path.stem,
+                "title": meta.get("title", path.stem),
+                "version": meta.get("version", "1.0"),
+                "effective_date": meta.get("effective_date", ""),
+                "content": body.strip(),
+            }
+        )
     return docs
 
 
@@ -43,15 +45,17 @@ def chunk_document(doc: dict) -> list[dict]:
             continue
         heading_match = re.match(r"^##\s+(.+)", section)
         heading = heading_match.group(1).strip() if heading_match else doc["title"]
-        chunks.append({
-            "chunk_id": f"{doc['id']}::{i}",
-            "text": section,
-            "doc_id": doc["id"],
-            "doc_title": doc["title"],
-            "version": doc["version"],
-            "effective_date": doc["effective_date"],
-            "heading": heading,
-        })
+        chunks.append(
+            {
+                "chunk_id": f"{doc['id']}::{i}",
+                "text": section,
+                "doc_id": doc["id"],
+                "doc_title": doc["title"],
+                "version": doc["version"],
+                "effective_date": doc["effective_date"],
+                "heading": heading,
+            }
+        )
     return chunks
 
 

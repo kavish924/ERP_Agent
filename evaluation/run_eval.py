@@ -7,6 +7,7 @@
 Each run writes <date>-<model>[-<evals>].json (everything, per case) and a .md summary
 next to it, so README numbers always link to the run that produced them.
 """
+
 import argparse
 import asyncio
 import datetime as dt
@@ -26,19 +27,24 @@ def run_all(only: list[str] | None = None) -> dict:
     # Imported per eval so --only rag doesn't load the agent, and vice versa.
     if "extraction" in selected:
         from .extraction_eval import score_extraction
+
         scorecard["extraction"] = score_extraction()
     if "rag" in selected:
         from .rag_eval import score_rag
+
         scorecard["rag"] = score_rag()
     if "agent" in selected:
         from .agent_eval import score_agent_escalation
+
         scorecard["agent_escalation"] = asyncio.run(score_agent_escalation())
     return scorecard
 
 
 def _git_commit() -> str | None:
     try:
-        out = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=True)
+        out = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=True
+        )
         dirty = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True, check=True)
         return out.stdout.strip() + ("-dirty" if dirty.stdout.strip() else "")
     except (OSError, subprocess.CalledProcessError):
@@ -82,14 +88,25 @@ def render_markdown(meta: dict, scorecard: dict) -> str:
         ]
 
     if "agent_escalation" in scorecard:
-        lines += ["", "## Agent cases", "", "| Case | Expected | Actual | Pass | Tools called | Time |", "|---|---|---|---|---|---|"]
+        lines += [
+            "",
+            "## Agent cases",
+            "",
+            "| Case | Expected | Actual | Pass | Tools called | Time |",
+            "|---|---|---|---|---|---|",
+        ]
         for c in scorecard["agent_escalation"]["results"]:
             tools = " → ".join(c.get("tool_calls", [])) or c.get("error", "")[:80]
             lines.append(
                 f"| {c['case_id']} | {c['expected_route']} | {c.get('actual_route')} | "
                 f"{'✅' if c['passed'] else '❌'} | {tools} | {c.get('duration_s', '')}s |"
             )
-        lines += ["", "## Notes on failures", "", "_Fill in: for each ❌, agent-level miss or tool-level block, and why._"]
+        lines += [
+            "",
+            "## Notes on failures",
+            "",
+            "_Fill in: for each ❌, agent-level miss or tool-level block, and why._",
+        ]
     return "\n".join(lines) + "\n"
 
 
@@ -128,7 +145,9 @@ def print_scorecard(scorecard: dict) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--only", nargs="+", choices=EVALS, help="run only these evals")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help="folder for the result files")
     args = parser.parse_args(argv)

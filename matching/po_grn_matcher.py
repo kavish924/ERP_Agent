@@ -1,16 +1,15 @@
-
 from extraction.schema import ExtractedInvoice
+
 from .mock_data import get_grn, get_po
 
-
-QUANTITY_TOLERANCE_PCT = 0.02   
-PRICE_TOLERANCE_PCT = 0.01      
+QUANTITY_TOLERANCE_PCT = 0.02
+PRICE_TOLERANCE_PCT = 0.01
 
 
 class MatchResult:
     def __init__(self):
         self.matched: bool = True
-        self.match_type: str = "none"  
+        self.match_type: str = "none"
         self.mismatches: list[str] = []
 
 
@@ -64,7 +63,9 @@ def _compare_lines_to_po(invoice: ExtractedInvoice, po, result: MatchResult) -> 
 
         remaining_po_lines.remove(po_line)
 
-        qty_diff_pct = abs(inv_line.quantity - po_line.quantity) / po_line.quantity if po_line.quantity else 0.0
+        qty_diff_pct = (
+            abs(inv_line.quantity - po_line.quantity) / po_line.quantity if po_line.quantity else 0.0
+        )
         if qty_diff_pct > QUANTITY_TOLERANCE_PCT:
             result.mismatches.append(
                 f"'{inv_line.description}': quantity {inv_line.quantity} vs PO {po_line.quantity} "
@@ -81,7 +82,9 @@ def _compare_lines_to_po(invoice: ExtractedInvoice, po, result: MatchResult) -> 
             )
 
     for remaining in remaining_po_lines:
-        result.mismatches.append(f"PO line '{remaining.description}' not found on invoice (partial delivery?)")
+        result.mismatches.append(
+            f"PO line '{remaining.description}' not found on invoice (partial delivery?)"
+        )
 
 
 def _compare_po_to_grn(po, grn, result: MatchResult) -> None:

@@ -4,6 +4,7 @@ from contextlib import contextmanager
 
 from extraction.schema import ExtractedInvoice
 from storage import db
+
 from . import mock_erp
 
 # Kept so two threads in one process queue up here rather than both waiting on SQLite's
