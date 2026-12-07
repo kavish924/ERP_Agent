@@ -14,6 +14,8 @@ Why SQLite rather than the JSON files it replaces:
 The path comes from APP_DB_PATH (default data/app.db). Tests and the eval harness point
 DB_PATH at a temporary file.
 """
+import json
+import logging
 import os
 import sqlite3
 import threading
@@ -64,6 +66,8 @@ CREATE TABLE IF NOT EXISTS erp_postings (
 );
 """
 
+log = logging.getLogger(__name__)
+
 _local = threading.local()
 _initialised: set[str] = set()
 _init_lock = threading.Lock()
@@ -84,8 +88,68 @@ def _connect() -> sqlite3.Connection:
                 # WAL lets readers keep reading while one writer holds the lock.
                 conn.execute("PRAGMA journal_mode = WAL")
                 conn.executescript(SCHEMA)
+                _import_legacy_json(conn, Path(os.environ.get("LEGACY_DATA_DIR") or path.parent))
                 _initialised.add(key)
     return conn
+
+
+# --- one-time import of the JSON files this database replaced -----------------------
+# Before SQLite, state lived in data/review_tasks.json, data/processed_invoices.json and
+# data/erp_posted_invoices.json. Without importing them, an upgrade would forget which
+# invoices were already posted (so they could be posted again) and every pending review.
+# Each file is imported once, into an empty table, then renamed to *.json.imported.
+
+LEGACY_FILES = ("review_tasks.json", "processed_invoices.json", "erp_posted_invoices.json")
+
+
+def _import_legacy_json(conn: sqlite3.Connection, legacy_dir: Path) -> None:
+    sources = {name: legacy_dir / name for name in LEGACY_FILES if (legacy_dir / name).is_file()}
+    if not sources:
+        return
+
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if "review_tasks.json" in sources and _is_empty(conn, "review_tasks"):
+            for t in json.loads(sources["review_tasks.json"].read_text()):
+                conn.execute(
+                    "INSERT OR IGNORE INTO review_tasks (task_id, vendor_name, invoice_number, po_number, "
+                    "grand_total, reason, status, invoice_json, reviewed_by, reviewed_at, erp_id) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (t["task_id"], t["vendor_name"], t["invoice_number"], t.get("po_number"),
+                     t["grand_total"], t["reason"], t.get("status", "pending"),
+                     json.dumps(t["invoice"]) if t.get("invoice") else None,
+                     t.get("reviewed_by"), t.get("reviewed_at"), t.get("erp_id")),
+                )
+        if "processed_invoices.json" in sources and _is_empty(conn, "processed_invoices"):
+            for r in json.loads(sources["processed_invoices.json"].read_text()):
+                # The old ledger stored keys already normalised, with the total rounded to 2 dp.
+                conn.execute(
+                    "INSERT OR IGNORE INTO processed_invoices (vendor_key, invoice_key, total_cents, "
+                    "source_document_hash) VALUES (?, ?, ?, ?)",
+                    (r["vendor_name"], r["invoice_number"], round(float(r["grand_total"]) * 100),
+                     r.get("source_document_hash")),
+                )
+        if "erp_posted_invoices.json" in sources and _is_empty(conn, "erp_postings"):
+            for idempotency_key, record in json.loads(sources["erp_posted_invoices.json"].read_text()).items():
+                record = dict(record)
+                erp_id = record.pop("erp_id")
+                conn.execute(
+                    "INSERT OR IGNORE INTO erp_postings (seq, idempotency_key, erp_id, invoice_json) "
+                    "VALUES (?, ?, ?, ?)",
+                    (int(erp_id.rsplit("-", 1)[-1]), idempotency_key, erp_id, json.dumps(record)),
+                )
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    conn.execute("COMMIT")
+
+    for source in sources.values():
+        source.replace(source.with_name(source.name + ".imported"))
+        log.warning("Imported %s into %s; the original is kept as %s.imported", source.name, DB_PATH, source.name)
+
+
+def _is_empty(conn: sqlite3.Connection, table: str) -> bool:
+    return conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() is None
 
 
 @contextmanager

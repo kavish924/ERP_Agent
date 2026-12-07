@@ -152,3 +152,98 @@ def test_a_failed_preload_does_not_stop_the_server(monkeypatch):
     monkeypatch.delenv("WARM_MODELS", raising=False)
     with TestClient(api_server.app) as client:
         assert client.get("/api/health").status_code == 200
+
+
+# --- import of the pre-SQLite JSON files --------------------------------------------
+
+def _fresh_db(monkeypatch, tmp_path):
+    """Point at a database file that hasn't been opened yet, beside the legacy files."""
+    state = tmp_path / "legacy"
+    state.mkdir()
+    monkeypatch.setattr(db, "DB_PATH", state / "app.db")
+    monkeypatch.delenv("LEGACY_DATA_DIR", raising=False)
+    return state
+
+
+def test_json_state_from_before_sqlite_is_imported_once(monkeypatch, tmp_path):
+    state = _fresh_db(monkeypatch, tmp_path)
+    old = _invoice("INV-OLD", total=147.42)
+    (state / "processed_invoices.json").write_text(json.dumps([
+        {"vendor_name": "acme", "invoice_number": "inv-old", "grand_total": 147.42, "source_document_hash": "h"},
+    ]))
+    from erp.erp_gateway import compute_idempotency_key
+    key = compute_idempotency_key(old)
+    (state / "erp_posted_invoices.json").write_text(json.dumps({
+        key: {"erp_id": "MOCK-000007", **old.model_dump(mode="json")},
+    }))
+    (state / "review_tasks.json").write_text(json.dumps([
+        {"task_id": "REVIEW-old00001", "vendor_name": "Acme", "invoice_number": "INV-Q", "po_number": None,
+         "grand_total": 250.0, "reason": "no PO number", "status": "pending",
+         "invoice": _invoice("INV-Q", total=250.0).model_dump(mode="json")},
+    ]))
+
+    assert duplicate_check.check_duplicate(old)
+    assert [t["task_id"] for t in review_queue.get_pending_tasks()] == ["REVIEW-old00001"]
+    # Posting the old invoice again returns the old ERP record instead of a new one.
+    again = post_invoice_to_erp(old, authorized=True)
+    assert again == {**again, "erp_id": "MOCK-000007", "duplicate_write_prevented": True}
+    # A new posting continues the old numbering.
+    assert post_invoice_to_erp(_invoice("INV-NEW"), authorized=True)["erp_id"] == "MOCK-000008"
+    # The old task can still be approved from the invoice stored with it.
+    assert review_queue.approve_task("REVIEW-old00001", "alice")["status"] == "approved"
+
+    assert sorted(p.name for p in state.glob("*.json*")) == [
+        "erp_posted_invoices.json.imported", "processed_invoices.json.imported", "review_tasks.json.imported",
+    ]
+
+
+def test_legacy_import_never_overwrites_existing_rows(monkeypatch, tmp_path):
+    state = _fresh_db(monkeypatch, tmp_path)
+    duplicate_check.record_processed(_invoice("INV-SQLITE"))  # creates the db, no legacy files yet
+    (state / "processed_invoices.json").write_text(json.dumps([
+        {"vendor_name": "acme", "invoice_number": "inv-legacy", "grand_total": 110.0},
+    ]))
+    db._initialised.discard(str(db.DB_PATH))  # as on the next server start
+
+    assert not duplicate_check.check_duplicate(_invoice("INV-LEGACY"))
+    assert _count("processed_invoices") == 1
+
+
+# --- auto-post holds the write lock only for the duplicate re-check -------------------
+
+def test_auto_post_assesses_before_taking_the_write_lock(monkeypatch, invoice_image):
+    from agents import adk_tools
+    from tests.test_full_workflow import _clean_invoice, _use_invoice
+
+    _use_invoice(monkeypatch, _clean_invoice(invoice_number="INV-LOCK"))
+    real_assess = adk_tools._assess
+    held = []
+
+    def assess(invoice):
+        held.append(getattr(db._local, "conn", None) is not None)
+        return real_assess(invoice)
+    monkeypatch.setattr(adk_tools, "_assess", assess)
+
+    adk_tools.tool_post_to_erp(invoice_image)
+    assert held == [False]
+
+
+def test_auto_post_refuses_an_invoice_posted_while_it_was_assessed(monkeypatch, invoice_image):
+    from agents import adk_tools
+    from tests.test_full_workflow import _clean_invoice, _use_invoice
+
+    invoice = _clean_invoice(invoice_number="INV-SNEAK")
+    _use_invoice(monkeypatch, invoice)
+    real_assess = adk_tools._assess
+
+    def assess_then_someone_else_posts(inv):
+        result = real_assess(inv)
+        with posting_guard():
+            post_invoice_to_erp(invoice, authorized=True)
+            duplicate_check.record_processed(invoice)
+        return result
+    monkeypatch.setattr(adk_tools, "_assess", assess_then_someone_else_posts)
+
+    with pytest.raises(PermissionError, match="another request"):
+        adk_tools.tool_post_to_erp(invoice_image)
+    assert mock_erp.get_posted_count() == 1
