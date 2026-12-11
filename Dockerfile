@@ -15,11 +15,18 @@ RUN pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 
-# Download the embedding and reranker models before copying the code, so this ~1.4 GB
-# layer is cached and a code change doesn't download them again. Keep these IDs in step
-# with EMBEDDING_MODEL_ID / RERANKER_MODEL_ID defaults in rag/.
-RUN python -c "from sentence_transformers import CrossEncoder, SentenceTransformer; \
-SentenceTransformer('BAAI/bge-base-en-v1.5'); CrossEncoder('BAAI/bge-reranker-base')"
+# The models the API loads (rag/retriever.py and rag/reranker.py read these variables).
+# Override at build time, e.g. --build-arg RERANKER_MODEL_ID=..., so the image holds the
+# models it will actually use instead of downloading them on every cold start.
+ARG EMBEDDING_MODEL_ID=BAAI/bge-base-en-v1.5
+ARG RERANKER_MODEL_ID=BAAI/bge-reranker-base
+ENV EMBEDDING_MODEL_ID=${EMBEDDING_MODEL_ID} \
+    RERANKER_MODEL_ID=${RERANKER_MODEL_ID}
+
+# Download them before copying the code, so this ~1.4 GB layer is cached and a code
+# change doesn't download them again.
+RUN python -c "import os; from sentence_transformers import CrossEncoder, SentenceTransformer; \
+SentenceTransformer(os.environ['EMBEDDING_MODEL_ID']); CrossEncoder(os.environ['RERANKER_MODEL_ID'])"
 
 COPY . .
 

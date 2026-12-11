@@ -11,6 +11,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from google.adk.agents.run_config import RunConfig, ToolThreadPoolConfig
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.genai import types
@@ -79,6 +80,13 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 session_service = InMemorySessionService()
 runner = Runner(agent=root_agent, app_name=APP_NAME, session_service=session_service)
 
+# The agent's tools are plain functions that block: Gemini extraction, file reads, and
+# SQLite transactions that can wait up to 30 s for the write lock. Without this, ADK
+# calls them on the event loop, and one tool waiting on the database stalls every other
+# request. Each call runs start to finish on one pool thread, which is what the
+# thread-local connection in storage/db.py needs.
+RUN_CONFIG = RunConfig(tool_thread_pool_config=ToolThreadPoolConfig(max_workers=4))
+
 
 async def _run_agent(prompt: str) -> dict:
     user_id = "web-user"
@@ -90,7 +98,9 @@ async def _run_agent(prompt: str) -> dict:
     trace = []
     final_text = ""
 
-    async for event in runner.run_async(user_id=user_id, session_id=session_id, new_message=message):
+    async for event in runner.run_async(
+        user_id=user_id, session_id=session_id, new_message=message, run_config=RUN_CONFIG
+    ):
         if event.content and event.content.parts:
             for part in event.content.parts:
                 if part.text:
@@ -119,9 +129,22 @@ RATE_LIMIT_DETAIL = "Gemini's rate limit was reached. Wait a minute and try agai
 
 
 def _is_rate_limit(exc: BaseException) -> bool:
-    """Gemini quota errors come wrapped differently by ADK and google-genai; match on the status."""
-    text = f"{type(exc).__name__} {exc}"
-    return "RESOURCE_EXHAUSTED" in text or "ResourceExhausted" in text or " 429" in text
+    """Gemini quota errors come wrapped differently by ADK and google-genai, so walk the
+    exception chain and look at each error's status code, or Google's RESOURCE_EXHAUSTED
+    status. Matching a bare "429" in the message would also catch unrelated errors that
+    mention an invoice total or a line number."""
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        for attr in ("code", "status_code"):
+            if getattr(current, attr, None) == 429:
+                return True
+        text = f"{type(current).__name__} {current}"
+        if "RESOURCE_EXHAUSTED" in text or "ResourceExhausted" in text:
+            return True
+        current = current.__cause__ or current.__context__
+    return False
 
 
 ALLOWED_UPLOAD_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
