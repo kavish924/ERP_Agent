@@ -1,16 +1,19 @@
 import asyncio
+import json
 import logging
 import os
 import secrets
 import shutil
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from google.adk.agents.run_config import RunConfig, ToolThreadPoolConfig
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
@@ -20,6 +23,7 @@ from pydantic import BaseModel
 load_dotenv()
 
 from agents.adk_agent import root_agent
+from jobs import JobRegistry
 from rag.policy_qa import answer_policy_question
 from review.review_queue import ReviewError, approve_task, get_pending_tasks, reject_task
 
@@ -88,7 +92,9 @@ runner = Runner(agent=root_agent, app_name=APP_NAME, session_service=session_ser
 RUN_CONFIG = RunConfig(tool_thread_pool_config=ToolThreadPoolConfig(max_workers=4))
 
 
-async def _run_agent(prompt: str) -> dict:
+async def _run_agent(prompt: str, on_step: Callable[[dict], Awaitable[None]] | None = None) -> dict:
+    """Run the agent on one prompt. Returns the final summary and every tool call and
+    result in order; on_step, if given, gets each of those steps as it happens."""
     user_id = "web-user"
     session_id = str(uuid.uuid4())
     await session_service.create_session(app_name=APP_NAME, user_id=user_id, session_id=session_id)
@@ -105,22 +111,15 @@ async def _run_agent(prompt: str) -> dict:
             for part in event.content.parts:
                 if part.text:
                     final_text = part.text
+                step: dict | None = None
                 if call := part.function_call:
-                    trace.append(
-                        {
-                            "type": "tool_call",
-                            "name": call.name,
-                            "args": dict(call.args or {}),
-                        }
-                    )
-                if response := part.function_response:
-                    trace.append(
-                        {
-                            "type": "tool_result",
-                            "name": response.name,
-                            "result": response.response,
-                        }
-                    )
+                    step = {"type": "tool_call", "name": call.name, "args": dict(call.args or {})}
+                elif response := part.function_response:
+                    step = {"type": "tool_result", "name": response.name, "result": response.response}
+                if step is not None:
+                    trace.append(step)
+                    if on_step is not None:
+                        await on_step(step)
 
     return {"summary": final_text, "trace": trace}
 
@@ -162,18 +161,85 @@ def _safe_upload_path(client_filename: str | None) -> Path:
     return UPLOAD_DIR / f"{uuid.uuid4().hex}{suffix}"
 
 
-@app.post("/api/process-invoice")
-async def process_invoice(file: UploadFile = File(...)):
+def _save_upload(file: UploadFile) -> Path:
     dest_path = _safe_upload_path(file.filename)
     with open(dest_path, "wb") as f:
         shutil.copyfileobj(file.file, f)
+    return dest_path
 
+
+def _invoice_prompt(path: Path) -> str:
+    return f"Process the invoice at {path.as_posix()}"
+
+
+@app.post("/api/process-invoice")
+async def process_invoice(file: UploadFile = File(...)):
+    """Runs the agent and answers when it's done. The UI uses /api/jobs instead."""
+    dest_path = _save_upload(file)
     try:
-        return await _run_agent(f"Process the invoice at {dest_path.as_posix()}")
+        return await _run_agent(_invoice_prompt(dest_path))
     except Exception as exc:
         if _is_rate_limit(exc):
             raise HTTPException(429, RATE_LIMIT_DETAIL) from exc
         raise
+
+
+# --- background jobs, streamed over server-sent events --------------------------------
+
+jobs = JobRegistry(max_concurrent=int(os.environ.get("MAX_CONCURRENT_JOBS", "2")))
+
+
+def _job_error(exc: BaseException) -> dict:
+    """What a failed job reports to the browser. Only the rate limit is spelled out;
+    anything else is logged here and reported generically, so internals don't leak."""
+    if _is_rate_limit(exc):
+        return {"status": 429, "detail": RATE_LIMIT_DETAIL}
+    log.error("Invoice job failed", exc_info=exc)
+    return {"status": 500, "detail": "The agent couldn't finish this invoice. Try again."}
+
+
+@app.post("/api/jobs", status_code=202)
+async def start_job(file: UploadFile = File(...)):
+    """Starts processing an invoice and answers at once with the job's id. Follow it at
+    /api/jobs/{job_id}/events (live) or /api/jobs/{job_id} (polling)."""
+    dest_path = _save_upload(file)
+    prompt = _invoice_prompt(dest_path)
+    # Looked up at call time, so tests can swap _run_agent for a fake.
+    job = jobs.start(lambda on_step: _run_agent(prompt, on_step), _job_error)
+    return {"job_id": job.id}
+
+
+def _get_job(job_id: str):
+    job = jobs.get(job_id)
+    if job is None:
+        raise HTTPException(404, "No such job. Finished jobs are kept for 15 minutes.")
+    return job
+
+
+@app.get("/api/jobs/{job_id}")
+async def job_status(job_id: str):
+    return _get_job(job_id).public()
+
+
+def _sse(event: str, data) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, default=str)}\n\n"
+
+
+@app.get("/api/jobs/{job_id}/events")
+async def job_events(job_id: str):
+    """Server-sent events: one `step` per tool call or result (past ones first), then
+    `done` with {summary, trace} or `error` with {status, detail}."""
+    job = _get_job(job_id)
+
+    async def stream():
+        async for event, data in jobs.events(job):
+            yield ": keepalive\n\n" if event == "keepalive" else _sse(event, data)
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 class PolicyQuestion(BaseModel):
