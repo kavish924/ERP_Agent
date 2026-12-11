@@ -2,10 +2,13 @@ import re
 from collections import OrderedDict
 from pathlib import Path
 
+from opentelemetry import trace
+
 from erp.erp_gateway import post_invoice_to_erp, posting_guard
 from extraction.gemini_extractor import extract_invoice
 from extraction.utils import hash_file
 from matching.po_grn_matcher import match_invoice
+from observability.tracing import current_stats, log_event, queue_event, record_refusal
 from rag.policy_qa import answer_policy_question
 from review.review_queue import create_review_task
 from risk.duplicate_check import check_duplicate, record_processed
@@ -46,8 +49,10 @@ def _resolve_image_path(image_path: str) -> Path:
         path = PROJECT_ROOT / path
     path = path.resolve()
     if path.suffix.lower() not in ALLOWED_IMAGE_SUFFIXES:
+        record_refusal("path_check", "not_an_invoice_image", path=image_path)
         raise PermissionError(f"Refused: '{image_path}' is not an invoice image")
     if not any(path.is_relative_to(d.resolve()) for d in ALLOWED_IMAGE_DIRS):
+        record_refusal("path_check", "outside_invoice_folders", path=image_path)
         raise PermissionError(f"Refused: '{image_path}' is outside the invoice folders")
     if not path.is_file():
         raise FileNotFoundError(f"No invoice image at '{image_path}'")
@@ -59,8 +64,13 @@ def _extract(image_path: str):
     digest = hash_file(str(path))
     if digest in _EXTRACTION_CACHE:
         _EXTRACTION_CACHE.move_to_end(digest)
+        stats = current_stats()
+        if stats is not None:
+            stats.cache_hits += 1
+        log_event("extraction", "cache_hit", document_hash=digest[:12])
         return _EXTRACTION_CACHE[digest]
     invoice = extract_invoice(str(path))
+    log_event("extraction", "extracted", document_hash=digest[:12], invoice_number=invoice.invoice_number)
     _EXTRACTION_CACHE[digest] = invoice
     if len(_EXTRACTION_CACHE) > _EXTRACTION_CACHE_SIZE:
         _EXTRACTION_CACHE.popitem(last=False)
@@ -122,6 +132,14 @@ def _assess(invoice) -> dict:
 
     can_auto_process = validation_result.is_valid and match_result.matched and risk_level == "low"
 
+    # On the tool's span (ADK's execute_tool), so the trace shows why it decided.
+    trace.get_current_span().set_attributes(
+        {"risk.level": risk_level, "risk.can_auto_process": can_auto_process, "risk.flags": risk_flags}
+    )
+    log_event(
+        "assessment", "assessed", risk_level=risk_level, can_auto_process=can_auto_process, flags=risk_flags
+    )
+
     return {
         "validation_valid": validation_result.is_valid,
         "validation_errors": validation_result.errors,
@@ -134,9 +152,32 @@ def _assess(invoice) -> dict:
     }
 
 
+# Which guardrail stopped auto-processing, keyed by the start of its risk flag. Recorded
+# once per run, at the agent-facing assessment (the re-check in tool_post_to_erp
+# records its own refusal if the agent tries anyway).
+_BLOCKING_CHECKS = {
+    "injection pattern": ("injection_scan", "injection_pattern"),
+    "duplicate invoice": ("duplicate_check", "duplicate_invoice"),
+    "match_mismatch": ("po_match", "po_mismatch"),
+    "validation_failed": ("validation", "validation_failed"),
+    "high_value": ("amount_limit", "high_value"),
+    "over_auto_process_limit": ("amount_limit", "over_auto_process_limit"),
+}
+
+
+def _record_blocking_checks(flags: list[str]) -> None:
+    seen = set()
+    for flag in flags:
+        for prefix, (stage, reason) in _BLOCKING_CHECKS.items():
+            if flag.startswith(prefix) and (stage, reason) not in seen:
+                seen.add((stage, reason))
+                record_refusal(stage, reason, flags=[f for f in flags if f.startswith(prefix)])
+
+
 def extract_and_assess_invoice(image_path: str) -> dict:
     invoice = _extract(image_path)
     assessment = _assess(invoice)
+    _record_blocking_checks(assessment["risk_flags"])
     return {
         "image_path": image_path,
         "vendor_name": invoice.vendor_name,
@@ -149,12 +190,15 @@ def extract_and_assess_invoice(image_path: str) -> dict:
 
 def query_policy(question: str) -> dict:
     result = answer_policy_question(question)
+    log_event("policy", "answered", citations=len(result.citations))
     return {"answer": result.answer, "citations": result.citations}
 
 
 def create_human_review_task(image_path: str, reason: str) -> dict:
     invoice = _extract(image_path)
     task_id = create_review_task(invoice, reason)
+    log_event("review", "task_created", task_id=task_id)
+    queue_event("review", "task_created", task_id=task_id, agent_reason=reason)
     return {"task_id": task_id, "status": "pending_review"}
 
 
@@ -166,6 +210,12 @@ def tool_post_to_erp(image_path: str) -> dict:
     # every approval, rejection and new review task would otherwise wait behind.
     assessment = _assess(invoice)
     if not assessment["can_auto_process"]:
+        record_refusal(
+            "tool_post_to_erp",
+            "not_auto_processable",
+            risk_level=assessment["risk_level"],
+            flags=assessment["risk_flags"],
+        )
         raise PermissionError(
             f"Refused: invoice does not meet auto-process criteria on independent re-check. "
             f"risk_level={assessment['risk_level']}, flags={assessment['risk_flags']}"
@@ -177,8 +227,15 @@ def tool_post_to_erp(image_path: str) -> dict:
     # across server processes too.
     with posting_guard():
         if check_duplicate(invoice):
+            record_refusal("tool_post_to_erp", "posted_mid_assessment")
             raise PermissionError("Refused: invoice was posted by another request while it was being checked")
 
         result = post_invoice_to_erp(invoice, authorized=True)
         record_processed(invoice)
+    log_event(
+        "erp",
+        "auto_posted",
+        erp_id=result["erp_id"],
+        duplicate_write_prevented=result["duplicate_write_prevented"],
+    )
     return result

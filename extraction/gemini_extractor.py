@@ -4,6 +4,7 @@ import os
 from dotenv import load_dotenv
 from google import genai
 
+from observability.tracing import record_gemini_usage, tracer
 from settings import gemini_model_id
 
 from .schema import ExtractedInvoice, InvoiceLine
@@ -66,13 +67,16 @@ def extract_invoice(image_path: str) -> ExtractedInvoice:
         image_bytes = f.read()
     mime_type = _MIME_TYPES.get(os.path.splitext(image_path)[1].lower(), "image/png")
 
-    response = client.models.generate_content(
-        model=gemini_model_id(),
-        contents=[
-            {"inline_data": {"mime_type": mime_type, "data": image_bytes}},
-            EXTRACTION_PROMPT,
-        ],
-    )
+    model = gemini_model_id()
+    with tracer.start_as_current_span("gemini.extract_invoice", attributes={"invoice.mime_type": mime_type}):
+        response = client.models.generate_content(
+            model=model,
+            contents=[
+                {"inline_data": {"mime_type": mime_type, "data": image_bytes}},
+                EXTRACTION_PROMPT,
+            ],
+        )
+        record_gemini_usage(response, model)
 
     cleaned = _clean_json(response.text)
     try:
