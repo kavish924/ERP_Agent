@@ -67,7 +67,8 @@ Six deterministic checks run inside `extract_and_assess_invoice`, and are **re-r
 
 ```text
 erp_agent/
-├── api_server.py            # FastAPI: process-invoice, ask-policy, review-queue endpoints
+├── api_server.py            # FastAPI: invoice jobs (SSE), process-invoice, ask-policy, review-queue
+├── jobs.py                  # In-memory background job registry for the live routing slip
 ├── settings.py              # Shared settings (one GEMINI_MODEL_ID for everything)
 ├── build_index.py           # RAG index build (runs at container build time)
 ├── Dockerfile               # Backend image for Cloud Run
@@ -150,7 +151,7 @@ npm run dev
 
 Open `http://localhost:3000` (use `localhost`, not a network IP — the dev server's hot-reload WebSocket behaves incorrectly otherwise).
 
-Three tabs: **Process invoice** (pick a sample or upload an invoice; the agent's run is drawn as a routing slip, with each station initialled by the agent or by code and a stamp showing where the invoice went), **Ask policy** (cited AP policy answers), **Review queue** (enter your reviewer key, then approve or reject each flagged invoice; approving posts it to the ERP).
+Three tabs: **Process invoice** (pick a sample or upload an invoice; the agent's run is drawn as a routing slip that fills in live as each tool call streams back, with each station initialled by the agent or by code and a stamp showing where the invoice went), **Ask policy** (cited AP policy answers), **Review queue** (enter your reviewer key, then approve or reject each flagged invoice; approving posts it to the ERP).
 
 The UI opens on **Sample data**: the five sample invoices with canned agent runs, policy answers and a review queue, so the page works without a backend or API key. Every figure in that mode is labelled as a sample. **Live API** becomes available in the header once the backend answers on `NEXT_PUBLIC_API_URL`.
 
@@ -159,6 +160,13 @@ The UI opens on **Sample data**: the five sample invoices with canned agent runs
 ```powershell
 docker build -t erp-agent .
 docker run -d --name erp-agent --env-file .env -p 8015:8080 -v erp-data:/app/data/state -e APP_DB_PATH=/app/data/state/app.db erp-agent
+```
+
+**How the slip fills in live.** The UI uploads to `POST /api/jobs`, which answers `202 {job_id}` at once and runs the agent in the background. `GET /api/jobs/{job_id}/events` streams server-sent events: one `step` per tool call or tool result (past ones first, so a late or reconnecting client misses nothing), then `done` with `{summary, trace}` or `error` with `{status, detail}`. If the stream drops, the UI falls back to polling `GET /api/jobs/{job_id}`. At most `MAX_CONCURRENT_JOBS` (default 2) runs go at once, to stay inside the Gemini quota. `POST /api/process-invoice` still runs synchronously for scripts.
+
+```bash
+curl -s -F file=@data/sample_invoices/clean_happy_path.png localhost:8015/api/jobs   # {"job_id": "..."}
+curl -N localhost:8015/api/jobs/<job_id>/events                                       # watch the steps arrive
 ```
 
 The server loads the policy search models before it starts answering (about 15–35 s, logged as `Policy search models loaded in …`), so `/api/health` returns 200 only once it's ready.
@@ -192,7 +200,9 @@ For anything beyond a demo, put `GOOGLE_API_KEY` and `REVIEWER_KEYS` in Secret M
 
 The `Dockerfile` installs CPU-only PyTorch, then builds the RAG index and downloads the embedding and reranker models into the image (`RUN python build_index.py`), since Cloud Run has no persistent local disk between instances.
 
-Data that the app writes at runtime (review queue, duplicate ledger, mock ERP) lives in JSON files under `data/`, so on Cloud Run it resets when an instance restarts. That's fine for a demo; a real deployment would move it to a database.
+Data that the app writes at runtime (review queue, duplicate ledger, mock ERP) lives in a SQLite file (`APP_DB_PATH`), so on Cloud Run it resets when an instance restarts. That's fine for a demo; a real deployment would move it to a shared database.
+
+Invoice jobs live in the memory of the instance that started them, so the event stream must reach the same instance: deploy with `--max-instances 1` or `--session-affinity`. To bake different models into the image, pass `--build-arg EMBEDDING_MODEL_ID=... --build-arg RERANKER_MODEL_ID=...` to `docker build`.
 
 ---
 
@@ -259,6 +269,7 @@ Documented deliberately — real findings from building this system, not gaps to
 - **Gemini model availability is a moving target.** Multiple model IDs became unavailable, deprecated for new accounts, or hit quota within the same evening (`gemini-3.6-flash` daily exhaustion, `gemini-2.5-flash-lite` deprecated for new accounts, an ADK-internal auto-redirect that silently substituted a paid-only model when a soon-to-be-deprecated ID was requested). Always verify current model availability at `ai.google.dev/gemini-api/docs/rate-limits` before assuming a model name from documentation or a prior session is still valid.
 - **ERP gateway trust boundary**: `authorized=True` comes from either `adk_tools.py`'s own independent re-check or a reviewer's approval (which records the reviewer and time on the task). It isn't verified against a separately signed approval record. That's the concrete next hardening step for a production system.
 - **One database file, one machine.** The SQLite write lock that stops double posting holds across server processes on the same machine. Several machines (e.g. Cloud Run scaling out) need a shared database such as Postgres, and Cloud Run's filesystem doesn't survive restarts, so the queue and ledger reset there until that move is made.
+- **Invoice jobs are held in one process's memory.** The live stream needs the request to reach the instance running the job, and a restart drops unfinished jobs. A queue such as Cloud Tasks or Redis would lift both.
 - **Reviewer keys are shared secrets**, not real user accounts: fine for a demo, but a production system would use SSO.
 - **PO/GRN data is inherently internal-only** — no public dataset exists, so `matching/mock_data.py` uses realistic mock fixtures by necessity, not as a shortcut.
 - **RAG relevance threshold** (`RELEVANCE_SCORE_THRESHOLD = -5.0`) is a reasonable starting point, not empirically tuned against a large question set.
@@ -278,7 +289,6 @@ Documented deliberately — real findings from building this system, not gaps to
 
 - Replace the ERP gateway's boolean trust boundary with a signed/logged approval record.
 - Record a short demo video walking through the auto-process, mismatch, duplicate, and injection cases live.
-- Add streaming responses in the UI so the agent's tool-call trace appears progressively.
 
 ---
 

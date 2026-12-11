@@ -82,6 +82,32 @@ def test_other_agent_errors_still_surface(client, monkeypatch):
         client.post("/api/process-invoice", files={"file": ("inv.png", b"x", "image/png")})
 
 
+def test_rate_limit_is_found_by_status_code_anywhere_in_the_chain():
+    class ClientError(Exception):
+        code = 429
+
+    try:
+        try:
+            raise ClientError("Quota exceeded")
+        except ClientError as inner:
+            raise RuntimeError("Tool call failed") from inner
+    except RuntimeError as wrapped:
+        assert api_server._is_rate_limit(wrapped)
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["grand_total mismatch: expected 429.00", "error in validators.py, line 429", "INV- 429 not found"],
+)
+def test_errors_that_merely_mention_429_are_not_rate_limits(message):
+    assert not api_server._is_rate_limit(ValueError(message))
+
+
+def test_agent_tools_run_off_the_event_loop():
+    """Sync tools (extraction, SQLite waits) must not block other requests."""
+    assert api_server.RUN_CONFIG.tool_thread_pool_config is not None
+
+
 # --- 5. reviewer auth -------------------------------------------------------
 
 

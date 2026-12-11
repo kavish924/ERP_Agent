@@ -42,6 +42,106 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     return res.json() as Promise<T>;
 }
 
+type JobError = { status: number; detail: string };
+type JobState = {
+    status: "queued" | "running" | "done" | "error";
+    steps: TraceStep[];
+    result: ProcessResult | null;
+    error: JobError | null;
+};
+
+export type JobHandlers = {
+    onStep: (step: TraceStep) => void;
+    onDone: (result: ProcessResult) => void;
+    onError: (message: string) => void;
+};
+
+/** Upload an invoice; the server answers with a job id at once and runs the agent in the background. */
+export async function startJob(file: File): Promise<string> {
+    const form = new FormData();
+    form.append("file", file);
+    const { job_id } = await api<{ job_id: string }>("/api/jobs", { method: "POST", body: form });
+    return job_id;
+}
+
+/**
+ * Follow a job: each tool call and result as it happens, then the final result.
+ * Streams over server-sent events; if the stream drops before the end (a proxy
+ * timeout, a network blip), it switches to polling and carries on from the last
+ * step it delivered. Returns a function that stops watching.
+ */
+export function watchJob(jobId: string, on: JobHandlers): () => void {
+    let delivered = 0;
+    let stopped = false;
+    let pollTimer: ReturnType<typeof setTimeout> | undefined;
+    const source = new EventSource(`${API_URL}/api/jobs/${jobId}/events`);
+
+    const stop = () => {
+        stopped = true;
+        source.close();
+        if (pollTimer) clearTimeout(pollTimer);
+    };
+    const finish = (job: Pick<JobState, "status" | "result" | "error">) => {
+        if (stopped) return;
+        stop();
+        if (job.status === "done" && job.result) on.onDone(job.result);
+        else on.onError(job.error?.detail ?? "The agent couldn't finish this invoice. Try again.");
+    };
+
+    source.addEventListener("step", (e) => {
+        delivered += 1;
+        on.onStep(JSON.parse((e as MessageEvent).data));
+    });
+    source.addEventListener("done", (e) => finish({ status: "done", result: JSON.parse((e as MessageEvent).data), error: null }));
+    // A named "error" event carries the job's error; a plain error event means the connection failed.
+    source.addEventListener("error", (e) => {
+        const data = (e as MessageEvent).data;
+        if (typeof data === "string") {
+            finish({ status: "error", result: null, error: JSON.parse(data) });
+            return;
+        }
+        if (stopped) return;
+        source.close();
+        poll();
+    });
+
+    async function poll() {
+        if (stopped) return;
+        try {
+            const job = await api<JobState>(`/api/jobs/${jobId}`);
+            if (stopped) return;
+            job.steps.slice(delivered).forEach((step) => on.onStep(step));
+            delivered = job.steps.length;
+            if (job.status === "done" || job.status === "error") {
+                finish(job);
+                return;
+            }
+        } catch (e) {
+            if (stopped) return;
+            stop();
+            on.onError(messageOf(e));
+            return;
+        }
+        pollTimer = setTimeout(poll, 2000);
+    }
+
+    return stop;
+}
+
+/** What the agent is doing, in words, judged from its latest step. */
+export function activityOf(steps: TraceStep[]): string {
+    const last = steps[steps.length - 1];
+    if (!last) return "Agent starting";
+    const doing: Record<string, [string, string]> = {
+        extract_and_assess_invoice: ["Reading the invoice and checking each rule", "Choosing where to send it"],
+        query_policy: ["Looking up the AP policy", "Choosing where to send it"],
+        tool_post_to_erp: ["Asking code to post it to the ERP", "Writing the summary"],
+        create_human_review_task: ["Sending it to the review desk", "Writing the summary"],
+    };
+    const [calling, after] = doing[last.name] ?? ["Working", "Working"];
+    return last.type === "tool_call" ? calling : after;
+}
+
 export function messageOf(e: unknown): string {
     return e instanceof Error ? e.message : "Something went wrong. Try again.";
 }

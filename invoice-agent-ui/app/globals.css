@@ -615,6 +615,16 @@ textarea {
     min-height: 44px;
 }
 
+/* The station the agent is working on while the slip fills in live. */
+.station.is-current {
+    color: var(--ink);
+}
+
+.station .transit-dot {
+    display: inline-block;
+    margin-top: 5px;
+}
+
 .ini {
     font-family: var(--font-hand), cursive;
     font-size: 30px;

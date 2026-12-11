@@ -4,13 +4,14 @@ that key, so a lookup is one indexed query and a double-record is refused by the
 database itself."""
 
 from storage import db
+from storage.money import to_cents
 
 
 def _invoice_key(invoice) -> tuple[str, str, int]:
     return (
         invoice.vendor_name.strip().lower(),
         invoice.invoice_number.strip().lower(),
-        round(invoice.grand_total * 100),  # cents, so equality is exact
+        to_cents(invoice.grand_total),  # cents, so equality is exact
     )
 
 

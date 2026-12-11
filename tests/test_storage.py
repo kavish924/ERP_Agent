@@ -299,3 +299,43 @@ def test_auto_post_refuses_an_invoice_posted_while_it_was_assessed(monkeypatch, 
     with pytest.raises(PermissionError, match="another request"):
         adk_tools.tool_post_to_erp(invoice_image)
     assert mock_erp.get_posted_count() == 1
+
+
+# --- review findings: nesting, deleted file, one rounding rule -----------------------
+
+
+def test_a_write_cannot_join_a_read_only_transaction():
+    with db.transaction(write=False):
+        with pytest.raises(RuntimeError, match="read-only"):
+            with db.transaction():
+                pass
+    # Reads inside writes are fine, and the flag resets afterwards.
+    with db.transaction():
+        with db.transaction(write=False):
+            pass
+    duplicate_check.record_processed(_invoice("INV-AFTER-NESTING"))
+    assert _count("processed_invoices") == 1
+
+
+def test_a_database_deleted_while_running_gets_its_tables_back():
+    duplicate_check.record_processed(_invoice("INV-BEFORE"))
+    Path(db.DB_PATH).unlink()
+    for suffix in ("-wal", "-shm"):
+        Path(f"{db.DB_PATH}{suffix}").unlink(missing_ok=True)
+
+    assert not duplicate_check.check_duplicate(_invoice("INV-BEFORE"))
+    duplicate_check.record_processed(_invoice("INV-AFTER"))
+    assert _count("processed_invoices") == 1
+
+
+@pytest.mark.parametrize("total", [10.075, 2.675, 1.005, 0.125, 147.42])
+def test_ledger_and_erp_key_agree_on_half_cent_totals(total):
+    from erp.erp_gateway import compute_idempotency_key
+    from storage.money import format_cents, to_cents
+
+    first, second = _invoice("INV-HALF", total=total), _invoice("INV-HALF", total=total + 1e-9)
+    assert duplicate_check._invoice_key(first) == duplicate_check._invoice_key(second)
+    assert compute_idempotency_key(first) == compute_idempotency_key(second)
+    # Half a cent rounds up, as on a printed invoice, for both guards.
+    assert duplicate_check._invoice_key(first)[2] == to_cents(total)
+    assert format_cents(to_cents(total)) == f"{to_cents(total) // 100}.{to_cents(total) % 100:02d}"
