@@ -1,4 +1,5 @@
-import type { Destination, Mark, Slip } from "../lib/slip";
+import type { TraceStep } from "../lib/api";
+import { buildSlip, type Destination, type Mark, type Slip } from "../lib/slip";
 import { CrossMark } from "./icons";
 
 const BLANK_STATIONS = ["Read invoice", "Validate fields", "Match PO", "Duplicate check", "Injection scan", "Amount limit", "Route"];
@@ -78,14 +79,20 @@ function why(d: Destination): string {
 
 export type SlipState =
     | { kind: "idle" }
-    | { kind: "running"; label: string; elapsed: number }
+    | { kind: "running"; label: string; elapsed: number; steps: TraceStep[]; runId: number }
     | { kind: "done"; slip: Slip; seconds: number | null; summary: string; runId: number }
     | { kind: "error"; message: string };
 
 export function RoutingSlip({ state }: { state: SlipState }) {
     const filled = state.kind === "done";
-    const stations = filled ? state.slip.stations : [];
-    const count = filled ? stations.length : BLANK_STATIONS.length;
+    const running = state.kind === "running" ? state : null;
+    // While the agent works, the slip fills in from the steps streamed so far.
+    const slip = filled ? state.slip : running ? buildSlip({ summary: "", trace: running.steps }) : null;
+    const stations = slip?.stations ?? [];
+    // Stations not reached yet stay blank; the next one is marked as in progress.
+    const blanks = filled ? [] : BLANK_STATIONS.slice(stations.length);
+    const count = filled ? stations.length : stations.length + blanks.length;
+    const runId = filled || running ? (state as { runId: number }).runId : 0;
 
     let meta = `${count} stations`;
     if (state.kind === "done" && state.seconds != null) meta += ` · ${state.seconds.toFixed(1)} s`;
@@ -93,9 +100,11 @@ export function RoutingSlip({ state }: { state: SlipState }) {
 
     return (
         <section
-            className={`slip${filled ? " is-filled" : ""}${filled && state.runId > 0 ? " is-animated" : ""}`}
+            className={`slip${filled ? " is-filled" : ""}${runId > 0 ? " is-animated" : ""}`}
             aria-labelledby="slip-title"
-            key={filled ? state.runId : state.kind}
+            aria-busy={running ? true : undefined}
+            // One key per run, so a slip that filled in live isn't redrawn when the run ends.
+            key={runId > 0 ? runId : state.kind}
         >
             <div className="slip-head">
                 <h2 className="h2" id="slip-title">
@@ -112,8 +121,7 @@ export function RoutingSlip({ state }: { state: SlipState }) {
             </div>
 
             <ol className="stations">
-                {filled
-                    ? stations.map((s, i) => (
+                {stations.map((s, i) => (
                           <li
                               key={s.name + i}
                               className={`station${s.agent === "flag" || s.code === "flag" ? " is-flag" : ""}`}
@@ -128,19 +136,26 @@ export function RoutingSlip({ state }: { state: SlipState }) {
                               <MarkCell mark={s.agent} who="agent" i={i} />
                               <MarkCell mark={s.code} who="code" i={i} />
                           </li>
-                      ))
-                    : BLANK_STATIONS.map((name, i) => (
-                          <li key={name} className="station is-blank">
-                              <span className="n" aria-hidden="true">
-                                  {i + 1}
-                              </span>
-                              <div>
-                                  <b>{name}</b>
-                              </div>
-                              <span />
-                              <span />
-                          </li>
                       ))}
+                {blanks.map((name, j) => {
+                    const current = running && j === 0;
+                    return (
+                        <li
+                            key={name}
+                            className={`station is-blank${current ? " is-current" : ""}`}
+                            aria-current={current ? "step" : undefined}
+                        >
+                            <span className="n" aria-hidden="true">
+                                {stations.length + j + 1}
+                            </span>
+                            <div>
+                                <b>{name}</b>
+                            </div>
+                            <span>{current && <span className="transit-dot" aria-hidden="true" />}</span>
+                            <span />
+                        </li>
+                    );
+                })}
             </ol>
 
             <div className="slip-foot">

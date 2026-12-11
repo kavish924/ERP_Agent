@@ -1,7 +1,7 @@
 "use client";
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
-import { api, messageOf, type ProcessResult } from "../lib/api";
+import { activityOf, messageOf, startJob, watchJob, type ProcessResult, type TraceStep } from "../lib/api";
 import { SAMPLES, type SampleInvoice } from "../lib/samples";
 import { buildSlip } from "../lib/slip";
 import type { Mode } from "./TopBar";
@@ -70,6 +70,8 @@ export function ProcessDesk({ mode, onRouted }: { mode: Mode; onRouted: () => vo
         return { kind: "done", slip: buildSlip(first.result), seconds: first.seconds, summary: first.result.summary, runId: 0 };
     });
     const runs = useRef(0);
+    // Stops the run in progress (closes its event stream or sample replay timers).
+    const stopRun = useRef<(() => void) | null>(null);
     const inputRef = useRef<HTMLInputElement>(null);
 
     const sample = file ? null : (SAMPLES.find((s) => s.id === sampleId) ?? SAMPLES[0]);
@@ -89,6 +91,8 @@ export function ProcessDesk({ mode, onRouted }: { mode: Mode; onRouted: () => vo
         if (preview) URL.revokeObjectURL(preview);
     }, [preview]);
 
+    useEffect(() => () => stopRun.current?.(), []);
+
     function pickFile(f: File | null) {
         if (!f) return;
         if (!/\.(png|jpe?g|webp)$/i.test(f.name)) {
@@ -107,10 +111,18 @@ export function ProcessDesk({ mode, onRouted }: { mode: Mode; onRouted: () => vo
         setState({ kind: "idle" });
     }
 
-    function finish(result: ProcessResult, seconds: number | null) {
-        runs.current += 1;
+    function addStep(runId: number, step: TraceStep) {
+        setState((s) => {
+            if (s.kind !== "running" || s.runId !== runId) return s;
+            const steps = [...s.steps, step];
+            return { ...s, steps, label: activityOf(steps) };
+        });
+    }
+
+    function finish(runId: number, result: ProcessResult, seconds: number | null) {
+        stopRun.current = null;
         const slip = buildSlip(result);
-        setState({ kind: "done", slip, seconds, summary: result.summary, runId: runs.current });
+        setState({ kind: "done", slip, seconds, summary: result.summary, runId });
         if (slip.destination.kind === "review") onRouted();
         if (window.matchMedia("(max-width: 860px)").matches) {
             requestAnimationFrame(() => document.getElementById("slip-title")?.scrollIntoView({ block: "start" }));
@@ -118,14 +130,20 @@ export function ProcessDesk({ mode, onRouted }: { mode: Mode; onRouted: () => vo
     }
 
     async function run() {
+        stopRun.current?.();
+        const runId = ++runs.current;
+        setState({ kind: "running", label: activityOf([]), elapsed: 0, steps: [], runId });
+
         if (!live && sample) {
-            setState({ kind: "running", label: "Agent reading the invoice", elapsed: 0 });
-            await new Promise((r) => setTimeout(r, 900));
-            finish(sample.result, sample.seconds);
+            // Replay the recorded run step by step, so sample mode fills in like a live one.
+            const trace = sample.result.trace;
+            const timers = trace.map((step, i) => setTimeout(() => addStep(runId, step), 350 * (i + 1)));
+            timers.push(setTimeout(() => finish(runId, sample.result, sample.seconds), 350 * (trace.length + 1) + 200));
+            stopRun.current = () => timers.forEach(clearTimeout);
             return;
         }
+
         const started = performance.now();
-        setState({ kind: "running", label: "Agent working. A run usually takes 15 to 30 seconds.", elapsed: 0 });
         try {
             let upload = file;
             if (!upload && sample) {
@@ -133,17 +151,24 @@ export function ProcessDesk({ mode, onRouted }: { mode: Mode; onRouted: () => vo
                 upload = new File([blob], sample.image.split("/").pop() ?? "invoice.png", { type: "image/png" });
             }
             if (!upload) return;
-            const form = new FormData();
-            form.append("file", upload);
-            const result = await api<ProcessResult>("/api/process-invoice", { method: "POST", body: form });
-            finish(result, (performance.now() - started) / 1000);
+            const jobId = await startJob(upload);
+            if (runs.current !== runId) return; // a newer run started meanwhile
+            stopRun.current = watchJob(jobId, {
+                onStep: (step) => addStep(runId, step),
+                onDone: (result) => finish(runId, result, (performance.now() - started) / 1000),
+                onError: (message) => {
+                    stopRun.current = null;
+                    setState({ kind: "error", message });
+                },
+            });
         } catch (e) {
             setState({ kind: "error", message: messageOf(e) });
         }
     }
 
     const done = state.kind === "done" ? state : null;
-    const plate = done?.slip.plate ?? (sample ? { vendor: sample.vendor, invoice: sample.number, po: sample.po, total: sample.total } : null);
+    const livePlate = state.kind === "running" ? buildSlip({ summary: "", trace: state.steps }).plate : null;
+    const plate = done?.slip.plate ?? livePlate ?? (sample ? { vendor: sample.vendor, invoice: sample.number, po: sample.po, total: sample.total } : null);
 
     return (
         <div className="desk">
