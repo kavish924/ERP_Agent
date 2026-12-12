@@ -3,6 +3,7 @@ import threading
 from contextlib import contextmanager
 
 from extraction.schema import ExtractedInvoice
+from observability.tracing import log_event, record_refusal, tracer
 from storage import db
 from storage.money import format_cents, to_cents
 
@@ -36,8 +37,22 @@ def compute_idempotency_key(invoice: ExtractedInvoice) -> str:
 
 def post_invoice_to_erp(invoice: ExtractedInvoice, authorized: bool) -> dict:
     if not authorized:
+        record_refusal("erp_gateway", "not_authorized", invoice_number=invoice.invoice_number)
         raise PermissionError("ERP write attempted without approval — refused")
 
     idempotency_key = compute_idempotency_key(invoice)
-    with posting_guard():
-        return mock_erp.post_invoice(idempotency_key, invoice.model_dump(mode="json"))
+    with tracer.start_as_current_span(
+        "erp.post", attributes={"erp.idempotency_key": idempotency_key[:12]}
+    ) as span:
+        with posting_guard():
+            result = mock_erp.post_invoice(idempotency_key, invoice.model_dump(mode="json"))
+        span.set_attributes(
+            {"erp.id": result["erp_id"], "erp.duplicate_write_prevented": result["duplicate_write_prevented"]}
+        )
+        log_event(
+            "erp_gateway",
+            "posted",
+            erp_id=result["erp_id"],
+            duplicate_write_prevented=result["duplicate_write_prevented"],
+        )
+        return result

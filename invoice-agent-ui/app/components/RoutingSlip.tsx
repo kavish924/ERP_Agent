@@ -1,4 +1,4 @@
-import type { TraceStep } from "../lib/api";
+import type { RunStats, TraceStep } from "../lib/api";
 import { buildSlip, type Destination, type Mark, type Slip } from "../lib/slip";
 import { CrossMark } from "./icons";
 
@@ -77,10 +77,22 @@ function why(d: Destination): string {
     }
 }
 
+function formatTokens(n: number): string {
+    return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
+}
+
 export type SlipState =
     | { kind: "idle" }
     | { kind: "running"; label: string; elapsed: number; steps: TraceStep[]; runId: number }
-    | { kind: "done"; slip: Slip; seconds: number | null; summary: string; runId: number }
+    | {
+          kind: "done";
+          slip: Slip;
+          seconds: number | null;
+          summary: string;
+          runId: number;
+          stats?: RunStats;
+          traceId?: string;
+      }
     | { kind: "error"; message: string };
 
 export function RoutingSlip({ state }: { state: SlipState }) {
@@ -96,6 +108,10 @@ export function RoutingSlip({ state }: { state: SlipState }) {
 
     let meta = `${count} stations`;
     if (state.kind === "done" && state.seconds != null) meta += ` · ${state.seconds.toFixed(1)} s`;
+    if (state.kind === "done" && state.stats) {
+        const { gemini_calls: calls, input_tokens, output_tokens } = state.stats;
+        meta += ` · ${calls} Gemini ${calls === 1 ? "call" : "calls"} · ${formatTokens(input_tokens + output_tokens)} tokens`;
+    }
     if (state.kind === "running") meta = `In transit · ${state.elapsed} s`;
 
     return (
@@ -188,6 +204,11 @@ export function RoutingSlip({ state }: { state: SlipState }) {
             {filled && state.summary && (
                 <p className="summary">
                     <b>Agent&rsquo;s note:</b> {state.summary}
+                </p>
+            )}
+            {filled && state.traceId && (
+                <p className="trace-id">
+                    Trace ID <code>{state.traceId}</code>
                 </p>
             )}
         </section>

@@ -68,6 +68,40 @@ CREATE TABLE IF NOT EXISTS erp_postings (
     invoice_json    TEXT NOT NULL,
     posted_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
+
+-- Observability (observability/decisions.py). Append-only: the code only inserts.
+-- One row per invoice run: where it went and what it cost.
+CREATE TABLE IF NOT EXISTS decisions (
+    seq            INTEGER PRIMARY KEY AUTOINCREMENT,
+    correlation_id TEXT NOT NULL,
+    trace_id       TEXT,
+    outcome        TEXT NOT NULL
+                   CHECK (outcome IN ('auto_posted', 'escalated', 'refused', 'unrouted', 'error')),
+    risk_level     TEXT,
+    vendor         TEXT,
+    invoice_number TEXT,
+    grand_total    REAL,
+    seconds        REAL NOT NULL,
+    gemini_calls   INTEGER NOT NULL,
+    input_tokens   INTEGER NOT NULL,
+    output_tokens  INTEGER NOT NULL,
+    model          TEXT,
+    created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS decisions_created ON decisions (created_at);
+
+-- Every refusal by a guardrail and every review decision, with its reason.
+CREATE TABLE IF NOT EXISTS audit_events (
+    seq            INTEGER PRIMARY KEY AUTOINCREMENT,
+    correlation_id TEXT,
+    trace_id       TEXT,
+    stage          TEXT NOT NULL,
+    event          TEXT NOT NULL,
+    reason         TEXT,
+    detail_json    TEXT,
+    created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS audit_events_created ON audit_events (created_at);
 """
 
 log = logging.getLogger(__name__)

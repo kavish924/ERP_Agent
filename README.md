@@ -181,6 +181,50 @@ python -m scripts.generate_sample_invoices # offline: redraw the five scenario i
 
 ---
 
+## Observability
+
+Every invoice run, and every review approval or rejection, is one OpenTelemetry trace with one correlation ID. The trace and the JSON log lines share that ID, so a log line leads to its trace and back.
+
+| Span | What it holds |
+|---|---|
+| `invoice.process` (root) | `decision.outcome` (auto_posted, escalated, refused, unrouted, error), `decision.risk_level`, `invoice.vendor`/`number`/`total`, `run.seconds`, `run.gemini_calls`, `run.input_tokens`, `run.output_tokens` |
+| `invoke_agent`, `call_llm`, `execute_tool` | ADK's own spans: the agent turn, each model call with its token usage, each tool call with `risk.level`, `risk.can_auto_process` and `risk.flags` |
+| `gemini.extract_invoice`, `gemini.policy_answer` | Our direct Gemini calls: model and token usage |
+| `rag.retrieve`, `rag.rerank` | Candidates found and the top rerank score |
+| `erp.post` | ERP ID, first 12 characters of the idempotency key, `duplicate_write_prevented` |
+| `review.approve`, `review.reject` (root) | Task ID and reviewer |
+
+Each guardrail that says no adds a `<stage>.refused` event with a reason to its span and a row to the append-only `audit_events` table. The stages are `path_check`, `injection_scan`, `duplicate_check`, `po_match`, `validation`, `amount_limit`, `tool_post_to_erp`, `erp_gateway` and `review`. Each run also adds one row to `decisions`. Prompt and response text stays out of spans unless you set `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true`, because invoice text can carry injection payloads.
+
+### Viewing traces locally with Jaeger
+
+```bash
+docker run -d --name jaeger -p 16686:16686 -p 4317:4317 jaegertracing/jaeger:latest
+docker run -d --name erp-agent -p 8015:8080 --env-file .env \
+  -e OTEL_EXPORTER_OTLP_ENDPOINT=http://host.docker.internal:4317 -e OTEL_EXPORTER_OTLP_INSECURE=true erp-agent
+```
+
+Open http://localhost:16686 and pick the `invoice-agent-api` service. A finished live run shows its trace ID under the agent's note on the routing slip. In production, point `OTEL_EXPORTER_OTLP_ENDPOINT` at any OTLP collector, such as Cloud Trace or Langfuse.
+
+A clean invoice, auto-posted. The root span carries the decision and the run's cost:
+
+![Jaeger trace of a clean invoice: invoice.process with decision.outcome auto_posted](docs/img/trace-clean.png)
+
+The injection invoice. The assessment span shows the flags and the `injection_scan.refused` event, and the agent routes it to review:
+
+![Jaeger trace of the injection invoice: injection_scan.refused event on the assessment span](docs/img/trace-injection.png)
+
+### Metrics
+
+`GET /api/metrics` returns counts and averages only, with no invoice content. Add `?since=2026-12-01T00:00:00Z` to limit it to a period.
+
+```json
+{"invoices": {"total": 5, "auto_posted": 1, "escalated": 4, "refused": 0, "unrouted": 0, "error": 0},
+ "refusals": [{"stage": "po_match", "reason": "po_mismatch", "count": 2}],
+ "reviews": {"approved": 0, "rejected": 0},
+ "per_invoice": {"avg_seconds": 14.2, "avg_gemini_calls": 3.1, "avg_input_tokens": 4100, "avg_output_tokens": 380}}
+```
+
 ## Deployment
 
 **Frontend → Vercel:**

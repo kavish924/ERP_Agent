@@ -3,6 +3,7 @@ import os
 from dotenv import load_dotenv
 from google import genai
 
+from observability.tracing import record_gemini_usage, tracer
 from settings import gemini_model_id
 
 from .reranker import rerank
@@ -53,8 +54,12 @@ def _build_context(chunks: list) -> str:
 
 
 def answer_policy_question(question: str) -> CitedAnswer:
-    retrieved = retrieve(question, top_k=5)
-    reranked = rerank(question, retrieved, top_k=3)
+    with tracer.start_as_current_span("rag.retrieve") as span:
+        retrieved = retrieve(question, top_k=5)
+        span.set_attribute("rag.candidates", len(retrieved))
+    with tracer.start_as_current_span("rag.rerank") as span:
+        reranked = rerank(question, retrieved, top_k=3)
+        span.set_attribute("rag.top_score", max((c.score for c in reranked), default=0.0))
 
     relevant = [c for c in reranked if c.score >= RELEVANCE_SCORE_THRESHOLD]
     if not relevant:
@@ -64,10 +69,10 @@ def answer_policy_question(question: str) -> CitedAnswer:
     prompt = ANSWER_PROMPT_TEMPLATE.format(context=context, question=question)
 
     client = _get_client()
-    response = client.models.generate_content(
-        model=gemini_model_id(),
-        contents=[prompt],
-    )
+    model = gemini_model_id()
+    with tracer.start_as_current_span("gemini.policy_answer", attributes={"rag.chunks": len(relevant)}):
+        response = client.models.generate_content(model=model, contents=[prompt])
+        record_gemini_usage(response, model)
     answer_text = response.text.strip()
 
     if "no policy found" in answer_text.lower():
