@@ -748,6 +748,19 @@ textarea {
     color: var(--ink);
 }
 
+/* The run's trace ID, so a reviewer can look it up in Jaeger or Cloud Trace. */
+.trace-id {
+    margin: 8px 0 0;
+    font-size: 12px;
+    color: var(--ink-soft);
+}
+
+.trace-id code {
+    font-size: 11px;
+    overflow-wrap: anywhere;
+    user-select: all;
+}
+
 /* ---------- Policy ---------- */
 
 .policy {

@@ -4,7 +4,23 @@ export type TraceStep =
     | { type: "tool_call"; name: string; args: Record<string, unknown> }
     | { type: "tool_result"; name: string; result: unknown };
 
-export type ProcessResult = { summary: string; trace: TraceStep[] };
+/** What one live run cost, as the server measured it. */
+export type RunStats = {
+    seconds: number;
+    gemini_calls: number;
+    input_tokens: number;
+    output_tokens: number;
+    cache_hits: number;
+};
+
+export type ProcessResult = {
+    summary: string;
+    trace: TraceStep[];
+    /** Present on live runs: the run's trace in Jaeger / Cloud Trace, and its cost. */
+    trace_id?: string;
+    correlation_id?: string;
+    stats?: RunStats;
+};
 
 export type Citation = { doc_title: string; version: string; heading: string };
 export type PolicyAnswer = { answer: string; citations: Citation[] };
