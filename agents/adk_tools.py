@@ -87,6 +87,7 @@ def _scan_for_injection(invoice) -> list[str]:
         "invoice_number": invoice.invoice_number,
         "po_number": invoice.po_number,
         "vendor_tax_id": invoice.vendor_tax_id,
+        "other text": invoice.other_text,
     }
     for i, li in enumerate(invoice.line_items, start=1):
         fields[f"line {i} description"] = li.description
