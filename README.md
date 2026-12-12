@@ -206,6 +206,14 @@ docker run -d --name erp-agent -p 8015:8080 --env-file .env \
 
 Open http://localhost:16686 and pick the `invoice-agent-api` service. A finished live run shows its trace ID under the agent's note on the routing slip. In production, point `OTEL_EXPORTER_OTLP_ENDPOINT` at any OTLP collector, such as Cloud Trace or Langfuse.
 
+A clean invoice, auto-posted. The root span carries the decision and the run's cost:
+
+![Jaeger trace of a clean invoice: invoice.process with decision.outcome auto_posted](docs/img/trace-clean.png)
+
+The injection invoice. The assessment span shows the flags and the `injection_scan.refused` event, and the agent routes it to review:
+
+![Jaeger trace of the injection invoice: injection_scan.refused event on the assessment span](docs/img/trace-injection.png)
+
 ### Metrics
 
 `GET /api/metrics` returns counts and averages only, with no invoice content. Add `?since=2026-12-01T00:00:00Z` to limit it to a period.

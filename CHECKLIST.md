@@ -67,12 +67,12 @@ Done 2026-12-07: agent 5/5, 0 harmful ERP writes; results in `evaluation/results
 
 ## Phase 4 — Observability (1–2 days)
 
-Traces, structured logs, the `decisions` and `audit_events` tables and `GET /api/metrics` are in place (README, Observability). The screenshots wait on the injection-extraction fix: today Gemini's extraction drops the injected sentence from `injection_test.png`, so its trace shows no `injection_scan` refusal.
+Done: traces, structured logs, the `decisions` and `audit_events` tables, `GET /api/metrics` and trace screenshots (README, Observability). Verifying it found that extraction dropped the injected sentence from `injection_test.png`; extraction now keeps line text verbatim, captures any other text in `other_text`, and the scan covers both.
 
 - [x] Wire `new_correlation_id()` / `log_event()` through `api_server`, every tool in `adk_tools.py`, the review queue and the ERP gateway
 - [x] Add OpenTelemetry (or Langfuse) spans: one trace per invoice, one span per tool call, with tokens, latency, model ID and decision
 - [x] Record every **refusal** (path, injection, limit, duplicate) as a structured event with reason
-- [ ] Add a screenshot of a full trace (clean invoice and injection invoice) to the README
+- [x] Add a screenshot of a full trace (clean invoice and injection invoice) to the README
 - [x] Expose a `/metrics` or summary endpoint: auto-posted vs. escalated vs. refused counts
 
 **Exit gate:** any invoice run can be explained end to end from its trace.
