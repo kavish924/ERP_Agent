@@ -1,4 +1,4 @@
-from erp import mock_erp
+from erp import approvals, mock_erp
 from erp.erp_gateway import compute_idempotency_key, post_invoice_to_erp
 from extraction.schema import ExtractedInvoice
 
@@ -18,7 +18,7 @@ def _invoice(invoice_number="INV-TEST-1", grand_total=147.42):
 def test_unauthorized_write_is_refused():
     invoice = _invoice()
     try:
-        post_invoice_to_erp(invoice, authorized=False)
+        post_invoice_to_erp(invoice, None)
         raise AssertionError("should have raised PermissionError")
     except PermissionError:
         pass
@@ -42,10 +42,10 @@ def test_duplicate_submission_does_not_create_second_erp_record():
 
     before_count = mock_erp.get_posted_count()
 
-    result1 = post_invoice_to_erp(invoice, authorized=True)
+    result1 = post_invoice_to_erp(invoice, approvals.issue(invoice, "auto_post", "policy:test"))
     assert result1["duplicate_write_prevented"] is False
 
-    result2 = post_invoice_to_erp(invoice, authorized=True)
+    result2 = post_invoice_to_erp(invoice, approvals.issue(invoice, "auto_post", "policy:test"))
     assert result2["duplicate_write_prevented"] is True
     assert result2["erp_id"] == result1["erp_id"]
 
@@ -59,7 +59,7 @@ def test_posted_invoices_survive_a_restart():
     from storage import db
 
     invoice = _invoice(invoice_number="INV-RESTART", grand_total=50.0)
-    first = post_invoice_to_erp(invoice, authorized=True)
+    first = post_invoice_to_erp(invoice, approvals.issue(invoice, "auto_post", "policy:test"))
 
     # The record is in the database file, keyed by the idempotency key...
     with sqlite3.connect(db.DB_PATH) as conn:
@@ -69,7 +69,7 @@ def test_posted_invoices_survive_a_restart():
     assert row[0] == first["erp_id"]
 
     # ...and a later post (as a restarted server would make) reads it back from that file.
-    second = post_invoice_to_erp(invoice, authorized=True)
+    second = post_invoice_to_erp(invoice, approvals.issue(invoice, "auto_post", "policy:test"))
     assert second["duplicate_write_prevented"] is True
     assert second["erp_id"] == first["erp_id"]
 

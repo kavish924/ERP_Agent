@@ -4,6 +4,7 @@ from pathlib import Path
 
 from opentelemetry import trace
 
+from erp import approvals
 from erp.erp_gateway import post_invoice_to_erp, posting_guard
 from extraction.gemini_extractor import extract_invoice
 from extraction.utils import hash_file
@@ -231,7 +232,10 @@ def tool_post_to_erp(image_path: str) -> dict:
             record_refusal("tool_post_to_erp", "posted_mid_assessment")
             raise PermissionError("Refused: invoice was posted by another request while it was being checked")
 
-        result = post_invoice_to_erp(invoice, authorized=True)
+        # The re-check passed: the auto-process policy signs an approval for exactly this
+        # invoice, and the gateway accepts nothing else.
+        approval = approvals.issue(invoice, "auto_post", "policy:auto-process")
+        result = post_invoice_to_erp(invoice, approval)
         record_processed(invoice)
     log_event(
         "erp",

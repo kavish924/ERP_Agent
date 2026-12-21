@@ -7,7 +7,7 @@ import json
 from storage import db
 
 
-def post_invoice(idempotency_key: str, invoice_data: dict) -> dict:
+def post_invoice(idempotency_key: str, invoice_data: dict, approval_id: str | None = None) -> dict:
     with db.transaction() as conn:
         existing = conn.execute(
             "SELECT erp_id, invoice_json FROM erp_postings WHERE idempotency_key = ?", (idempotency_key,)
@@ -24,8 +24,8 @@ def post_invoice(idempotency_key: str, invoice_data: dict) -> dict:
         next_seq = conn.execute("SELECT COALESCE(MAX(seq), 0) + 1 FROM erp_postings").fetchone()[0]
         erp_id = f"MOCK-{next_seq:06d}"
         conn.execute(
-            "INSERT INTO erp_postings (seq, idempotency_key, erp_id, invoice_json) VALUES (?, ?, ?, ?)",
-            (next_seq, idempotency_key, erp_id, json.dumps(invoice_data)),
+            "INSERT INTO erp_postings (seq, idempotency_key, erp_id, invoice_json, approval_id) VALUES (?, ?, ?, ?, ?)",
+            (next_seq, idempotency_key, erp_id, json.dumps(invoice_data), approval_id),
         )
     return {"erp_id": erp_id, **invoice_data, "duplicate_write_prevented": False}
 
