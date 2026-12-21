@@ -130,6 +130,7 @@ export function ProcessDesk({ mode, onRouted }: { mode: Mode; onRouted: () => vo
             runId,
             stats: result.stats,
             traceId: result.trace_id,
+            mode: result.mode,
         });
         if (slip.destination.kind === "review") onRouted();
         if (window.matchMedia("(max-width: 860px)").matches) {

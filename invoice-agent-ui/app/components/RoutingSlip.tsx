@@ -92,6 +92,7 @@ export type SlipState =
           runId: number;
           stats?: RunStats;
           traceId?: string;
+          mode?: "agent" | "pipeline";
       }
     | { kind: "error"; message: string };
 
@@ -111,7 +112,9 @@ export function RoutingSlip({ state }: { state: SlipState }) {
     if (state.kind === "done" && state.stats) {
         const { gemini_calls: calls, input_tokens, output_tokens } = state.stats;
         meta += ` · ${calls} Gemini ${calls === 1 ? "call" : "calls"} · ${formatTokens(input_tokens + output_tokens)} tokens`;
+        if (state.stats.budget_stop) meta += ` · stopped by its ${state.stats.budget_stop} budget`;
     }
+    if (state.kind === "done" && state.mode) meta = `${state.mode === "pipeline" ? "Fixed pipeline" : "Agent"} · ${meta}`;
     if (state.kind === "running") meta = `In transit · ${state.elapsed} s`;
 
     return (

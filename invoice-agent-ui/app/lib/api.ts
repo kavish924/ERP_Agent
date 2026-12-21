@@ -1,8 +1,8 @@
 export const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8015";
 
 export type TraceStep =
-    | { type: "tool_call"; name: string; args: Record<string, unknown> }
-    | { type: "tool_result"; name: string; result: unknown };
+    | { type: "tool_call"; name: string; args: Record<string, unknown>; by?: "code" }
+    | { type: "tool_result"; name: string; result: unknown; by?: "code" };
 
 /** What one live run cost, as the server measured it. */
 export type RunStats = {
@@ -11,6 +11,9 @@ export type RunStats = {
     input_tokens: number;
     output_tokens: number;
     cache_hits: number;
+    tool_calls?: number;
+    /** Set when a step, token or time budget stopped the agent. */
+    budget_stop?: "steps" | "tokens" | "seconds" | null;
 };
 
 export type ProcessResult = {
@@ -20,6 +23,8 @@ export type ProcessResult = {
     trace_id?: string;
     correlation_id?: string;
     stats?: RunStats;
+    /** "agent" chooses its own checks; "pipeline" runs the fixed sequence. */
+    mode?: "agent" | "pipeline";
 };
 
 export type Citation = { doc_title: string; version: string; heading: string };
@@ -33,6 +38,8 @@ export type ReviewTask = {
     grand_total: number;
     reason: string;
     status: string;
+    /** A message the agent drafted for the vendor. Never sent by the app. */
+    clarification?: { draft_id: string; subject: string; body: string; agent_note: string | null; missing: string[] } | null;
 };
 
 export type ApproveResult = { status: string; erp_id?: string; duplicate_write_prevented?: boolean };
@@ -150,6 +157,15 @@ export function activityOf(steps: TraceStep[]): string {
     if (!last) return "Agent starting";
     const doing: Record<string, [string, string]> = {
         extract_and_assess_invoice: ["Reading the invoice and checking each rule", "Choosing where to send it"],
+        extract_invoice: ["Reading the invoice", "Deciding what to check"],
+        validate_invoice: ["Checking the fields and arithmetic", "Deciding what to check next"],
+        match_po_grn: ["Matching it to the PO and receipt", "Deciding what to check next"],
+        check_duplicate_invoice: ["Checking for a duplicate", "Deciding what to check next"],
+        assess_risk: ["Running every check together", "Choosing where to send it"],
+        get_po_details: ["Looking up the purchase order", "Weighing what it found"],
+        get_grn_details: ["Looking up the goods receipt", "Weighing what it found"],
+        lookup_vendor_history: ["Looking up the vendor's history", "Weighing what it found"],
+        request_vendor_clarification: ["Drafting a message to the vendor", "Choosing where to send it"],
         query_policy: ["Looking up the AP policy", "Choosing where to send it"],
         tool_post_to_erp: ["Asking code to post it to the ERP", "Writing the summary"],
         create_human_review_task: ["Sending it to the review desk", "Writing the summary"],

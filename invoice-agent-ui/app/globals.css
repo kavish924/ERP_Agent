@@ -882,6 +882,28 @@ textarea {
     color: var(--ink-soft);
 }
 
+.queue .draft {
+    margin-top: 8px;
+    font-size: 13px;
+}
+
+.queue .draft summary {
+    cursor: pointer;
+    color: var(--ink);
+    font-weight: 600;
+}
+
+.queue .draft-subject {
+    margin: 6px 0 4px;
+    font-weight: 600;
+}
+
+.queue .draft-body {
+    margin: 0;
+    white-space: pre-wrap;
+    font: inherit;
+}
+
 .queue .acts {
     display: flex;
     gap: 6px;
