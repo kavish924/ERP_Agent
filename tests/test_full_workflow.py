@@ -41,7 +41,7 @@ def _use_invoice(monkeypatch, invoice) -> list:
         calls.append(image_path)
         return invoice
 
-    monkeypatch.setattr(adk_tools, "extract_invoice", fake_extract)
+    monkeypatch.setattr(adk_tools, "gemini_extract_invoice", fake_extract)
     return calls
 
 
@@ -204,7 +204,7 @@ def test_approving_a_review_task_posts_exactly_the_invoice_the_agent_saw(monkeyp
     def must_not_extract(*args, **kwargs):
         raise AssertionError("approval must not re-extract the invoice")
 
-    monkeypatch.setattr(adk_tools, "extract_invoice", must_not_extract)
+    monkeypatch.setattr(adk_tools, "gemini_extract_invoice", must_not_extract)
     adk_tools._EXTRACTION_CACHE.clear()
 
     result = approve_task(task["task_id"], "alice")

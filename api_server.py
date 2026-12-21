@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import secrets
 import time
 import uuid
@@ -27,14 +28,16 @@ from observability.tracing import setup_tracing
 # Before the agent is built, so ADK's spans go to our provider from the first run.
 setup_tracing()
 
+from agents import pipeline
 from agents.adk_agent import root_agent
+from agents.adk_tools import create_human_review_task
 from jobs import JobRegistry
 from observability import decisions
 from observability.tracing import add_usage, async_run_span, log_event, run_span
 from rag.policy_qa import answer_policy_question
 from rate_limit import limit_gemini_calls
 from review.review_queue import ReviewError, approve_task, get_pending_tasks, reject_task
-from settings import gemini_model_id
+from settings import agent_mode, gemini_model_id
 
 log = logging.getLogger("uvicorn.error")
 
@@ -135,43 +138,123 @@ _ROOT_ATTRS = {
 }
 
 
-async def _run_agent(prompt: str, on_step: Callable[[dict], Awaitable[None]] | None = None) -> dict:
-    """Run the agent on one prompt. Returns the final summary and every tool call and
-    result in order; on_step, if given, gets each of those steps as it happens.
+_PROMPT_PATH = re.compile(r"^Process the invoice at (?P<path>\S+)$")
+
+
+def _image_path_from(prompt: str) -> str | None:
+    match = _PROMPT_PATH.match(prompt.strip())
+    return match.group("path") if match else None
+
+
+async def _run_agent(
+    prompt: str,
+    on_step: Callable[[dict], Awaitable[None]] | None = None,
+    *,
+    image_path: str | None = None,
+    mode: str | None = None,
+) -> dict:
+    """Run one invoice. Returns the final summary and every tool call and result in
+    order; on_step, if given, gets each of those steps as it happens.
+
+    mode (default AGENT_MODE) is "agent", where the model chooses the checks, or
+    "pipeline", the fixed sequence in agents/pipeline.py. Either way, a run that ends
+    without posting or creating a review task (a budget stopped it, or the model simply
+    stopped) is sent to a person by code.
 
     The run is one trace (root span invoice.process, with ADK's agent, LLM and tool
     spans under it) and one row in the decisions table. The result carries the
     correlation and trace IDs and what the run cost."""
     model = gemini_model_id()
-    async with async_run_span("invoice.process", **{"gen_ai.request.model": model}) as run:
-        log_event("api", "run_started")
+    mode = mode or agent_mode()
+    image_path = image_path or _image_path_from(prompt)
+    async with async_run_span("invoice.process", **{"gen_ai.request.model": model, "run.mode": mode}) as run:
+        log_event("api", "run_started", mode=mode)
         trace: list[dict] = []
         try:
-            final_text = await _drive_agent(prompt, trace, on_step, model)
+            if mode == "pipeline":
+                if image_path is None:
+                    raise ValueError("The pipeline needs the invoice image path")
+                final_text = await pipeline.run(image_path, _call_tool, on_step, trace)
+            else:
+                final_text = await _drive_agent(prompt, trace, on_step, model)
+                final_text = await _route_unfinished_run(image_path, trace, on_step, run.stats) or final_text
         except Exception as exc:
             stats = run.stats.public()
             run.span.set_attribute("decision.outcome", "error")
             log_event("api", "run_failed", error=type(exc).__name__, **stats)
             await asyncio.to_thread(
-                _record_decision, run.correlation_id, run.trace_id, {"outcome": "error"}, stats, model
+                _record_decision, run.correlation_id, run.trace_id, {"outcome": "error"}, stats, model, mode
             )
             raise
 
         decision = decisions.classify(trace)
         stats = run.stats.public()
+        if mode == "pipeline":
+            stats["tool_calls"] = sum(1 for s in trace if s["type"] == "tool_call")
         run.span.set_attributes(
             {_ROOT_ATTRS[k]: v for k, v in decision.items() if v is not None}
-            | {f"run.{k}": v for k, v in stats.items()}
+            | {f"run.{k}": v for k, v in stats.items() if v is not None}
         )
         log_event("api", "run_finished", outcome=decision["outcome"], **stats)
-        await asyncio.to_thread(_record_decision, run.correlation_id, run.trace_id, decision, stats, model)
+        await asyncio.to_thread(
+            _record_decision, run.correlation_id, run.trace_id, decision, stats, model, mode
+        )
         return {
             "summary": final_text,
             "trace": trace,
+            "mode": mode,
             "correlation_id": run.correlation_id,
             "trace_id": run.trace_id,
             "stats": stats,
         }
+
+
+async def _call_tool(fn, *args):
+    # Off the event loop, like ADK's tool pool: tools block on Gemini and SQLite.
+    return await asyncio.to_thread(fn, *args)
+
+
+def _routed(trace: list[dict]) -> bool:
+    for step in trace:
+        if step["type"] != "tool_result" or not isinstance(step["result"], dict):
+            continue
+        if step["name"] == "create_human_review_task" and step["result"].get("task_id"):
+            return True
+        if step["name"] == "tool_post_to_erp" and step["result"].get("erp_id"):
+            return True
+    return False
+
+
+async def _route_unfinished_run(
+    image_path: str | None, trace: list[dict], on_step: Callable[[dict], Awaitable[None]] | None, stats
+) -> str | None:
+    """Every invoice ends posted or in front of a person. If the agent stopped without
+    either (its budget ran out, or it just ended its turn), code creates the review task.
+    It never posts."""
+    if _routed(trace) or image_path is None:
+        return None
+    if stats.budget_stop:
+        reason = f"The agent stopped when its {stats.budget_stop} budget ran out, before deciding."
+    else:
+        reason = "The agent ended without posting or sending the invoice to review."
+    assessed = next(
+        (s["result"] for s in reversed(trace) if s["type"] == "tool_result" and s["name"] == "assess_risk"),
+        None,
+    )
+    if isinstance(assessed, dict) and assessed.get("risk_flags"):
+        reason += " Flags so far: " + "; ".join(assessed["risk_flags"])
+    args = {"image_path": image_path, "reason": reason}
+    call = {"type": "tool_call", "name": "create_human_review_task", "args": args, "by": "code"}
+    trace.append(call)
+    if on_step is not None:
+        await on_step(call)
+    result = await _call_tool(create_human_review_task, image_path, reason)
+    done = {"type": "tool_result", "name": "create_human_review_task", "result": result, "by": "code"}
+    trace.append(done)
+    if on_step is not None:
+        await on_step(done)
+    log_event("api", "routed_by_code", budget_stop=stats.budget_stop, task_id=result.get("task_id"))
+    return f"Sent to review as {result.get('task_id')}: {reason}"
 
 
 async def _drive_agent(
@@ -204,10 +287,12 @@ async def _drive_agent(
     return final_text
 
 
-def _record_decision(correlation_id: str, trace_id: str, decision: dict, stats: dict, model: str) -> None:
+def _record_decision(
+    correlation_id: str, trace_id: str, decision: dict, stats: dict, model: str, mode: str | None = None
+) -> None:
     try:
         decisions.record(
-            correlation_id=correlation_id, trace_id=trace_id, stats=stats, model=model, **decision
+            correlation_id=correlation_id, trace_id=trace_id, stats=stats, model=model, mode=mode, **decision
         )
     except Exception:  # bookkeeping must never fail an invoice run
         log.exception("Couldn't record the decision for run %s", correlation_id)

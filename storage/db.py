@@ -115,11 +115,28 @@ CREATE TABLE IF NOT EXISTS audit_events (
     created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE INDEX IF NOT EXISTS audit_events_created ON audit_events (created_at);
+
+-- Messages the agent drafted to ask a vendor for something missing (agents/adk_tools.py,
+-- request_vendor_clarification). Drafts only: nothing in the app sends them; a reviewer
+-- sees them next to the review task for the same document.
+CREATE TABLE IF NOT EXISTS vendor_clarifications (
+    draft_id       TEXT PRIMARY KEY,
+    correlation_id TEXT,
+    document_hash  TEXT NOT NULL,
+    vendor_name    TEXT NOT NULL,
+    invoice_number TEXT NOT NULL,
+    missing_json   TEXT NOT NULL,
+    subject        TEXT NOT NULL,
+    body           TEXT NOT NULL,
+    agent_note     TEXT,
+    created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS vendor_clarifications_doc ON vendor_clarifications (document_hash);
 """
 
 # Records that must never change once written. The database refuses UPDATE and DELETE on
 # them, so a bug or a compromised code path can't quietly rewrite history.
-APPEND_ONLY_TABLES = ("approvals", "audit_events", "decisions", "erp_postings")
+APPEND_ONLY_TABLES = ("approvals", "audit_events", "decisions", "erp_postings", "vendor_clarifications")
 
 APPEND_ONLY_TRIGGERS = "".join(
     f"""
@@ -193,6 +210,15 @@ def _migrate(conn: sqlite3.Connection) -> None:
         except sqlite3.OperationalError as exc:  # another process added it first
             if "duplicate column" not in str(exc):
                 raise
+    # Which mode handled each run (agent or fixed pipeline), and whether a budget stopped it.
+    decision_columns = {row[1] for row in conn.execute("PRAGMA table_info(decisions)")}
+    for column, ddl in (("mode", "TEXT"), ("budget_stop", "TEXT"), ("tool_calls", "INTEGER")):
+        if column not in decision_columns:
+            try:
+                conn.execute(f"ALTER TABLE decisions ADD COLUMN {column} {ddl}")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc):
+                    raise
     # One posting per approval: an approval can't authorise two writes.
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS erp_postings_approval ON erp_postings (approval_id)")
 

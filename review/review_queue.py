@@ -52,12 +52,37 @@ def create_review_task(invoice, reason: str) -> str:
 
 
 def get_pending_tasks() -> list[dict]:
-    """The queue listing; it doesn't need the full invoice payload."""
+    """The queue listing; it doesn't need the full invoice payload. Each task carries any
+    vendor clarification the agent drafted for the same document (never sent)."""
     with db.transaction(write=False) as conn:
         rows = conn.execute(
-            f"SELECT {', '.join(_PUBLIC_COLUMNS)} FROM review_tasks WHERE status = 'pending' ORDER BY created_at"
+            f"SELECT {', '.join(_PUBLIC_COLUMNS)}, "
+            "json_extract(invoice_json, '$.source_document_hash') AS document_hash "
+            "FROM review_tasks WHERE status = 'pending' ORDER BY created_at"
         ).fetchall()
-    return [dict(r) for r in rows]
+        tasks = []
+        for r in rows:
+            task = {k: r[k] for k in _PUBLIC_COLUMNS}
+            draft = None
+            if r["document_hash"]:
+                draft = conn.execute(
+                    "SELECT draft_id, subject, body, agent_note, missing_json FROM vendor_clarifications "
+                    "WHERE document_hash = ? ORDER BY created_at DESC LIMIT 1",
+                    (r["document_hash"],),
+                ).fetchone()
+            task["clarification"] = (
+                {
+                    "draft_id": draft["draft_id"],
+                    "subject": draft["subject"],
+                    "body": draft["body"],
+                    "agent_note": draft["agent_note"],
+                    "missing": json.loads(draft["missing_json"]),
+                }
+                if draft
+                else None
+            )
+            tasks.append(task)
+    return tasks
 
 
 def get_all_tasks() -> list[dict]:
