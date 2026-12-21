@@ -107,3 +107,29 @@ def lookup_vendor_history(vendor_name: str) -> dict:
     }
     log_event("investigation", "vendor_history", known_vendor=result["known_vendor"], posted=len(posted))
     return result
+
+
+MAX_QUESTION = 500
+
+
+def search_policy(question: str) -> dict:
+    """The AP policy passages most relevant to a question (hybrid retrieval, then
+    reranking), with their document and heading. No LLM call: the caller reads them."""
+    if not question or len(question) > MAX_QUESTION:
+        return {"error": f"Give a question of 1-{MAX_QUESTION} characters"}
+    from rag.reranker import rerank
+    from rag.retriever import retrieve
+
+    chunks = rerank(question, retrieve(question, top_k=5), top_k=3)
+    log_event("investigation", "policy_search", passages=len(chunks))
+    return {
+        "passages": [
+            {
+                "document": c.doc_title,
+                "heading": c.metadata.get("heading", ""),
+                "text": c.text[:1500],
+                "score": round(float(c.score), 3),
+            }
+            for c in chunks
+        ]
+    }

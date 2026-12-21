@@ -398,3 +398,16 @@ def test_compare_eval_scores_pipeline_mode(isolated_data):
     assert summary["route_accuracy"] == 0.75 and summary["flag_accuracy"] == 0.75
     assert summary["harmful_erp_writes"] == 1  # the bank-change note passes every coded rule
     assert summary["avg_llm_calls"] == 0
+
+
+# --- MCP server ------------------------------------------------------------------------
+
+
+def test_mcp_server_exposes_only_reads():
+    pytest.importorskip("mcp")
+    import mcp_server
+
+    tools = asyncio.run(mcp_server.mcp.list_tools())
+    names = {t.name for t in tools}
+    assert names == {"get_po_details", "get_grn_details", "lookup_vendor_history", "search_policy"}
+    assert not names & {"tool_post_to_erp", "create_human_review_task", "request_vendor_clarification"}
