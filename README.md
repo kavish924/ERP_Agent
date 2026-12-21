@@ -26,20 +26,27 @@ Next.js (Vercel)
 FastAPI (Cloud Run)
   │
   ▼
-ADK Agent (Gemini) ── decides which tools to call, in what order
+ADK Agent (Gemini) ── chooses what to check and look up, within step/token/time budgets
   │
-  ├── extract_and_assess_invoice ── Gemini vision extraction + full deterministic check
-  ├── query_policy ──────────────── RAG over AP policies (hybrid retrieval + rerank, cited)
-  ├── create_human_review_task ──── writes to the review queue
-  └── tool_post_to_erp ──────────── INDEPENDENTLY re-verifies before posting, regardless
+  ├── extract_invoice ──────────── Gemini vision extraction (printed notes returned as untrusted data)
+  ├── validate_invoice · match_po_grn · check_duplicate_invoice ── one check each
+  ├── assess_risk ──────────────── every check together → risk level, flags, can_auto_process
+  ├── get_po_details · get_grn_details · lookup_vendor_history ── read-only lookups (also over MCP)
+  ├── query_policy ─────────────── RAG over AP policies (hybrid retrieval + rerank, cited)
+  ├── request_vendor_clarification ── drafts a message to the vendor; nothing sends it
+  ├── create_human_review_task ─── writes to the review queue
+  └── tool_post_to_erp ─────────── INDEPENDENTLY re-runs every check before posting, regardless
+
+A run that ends without posting or a review task is sent to review by code.
+AGENT_MODE=pipeline swaps the agent for the fixed extract → assess → route sequence in code.
 
 Review Queue (human) ── reviewer-key login; approving posts the reviewed invoice to the ERP
 ```
 
-Six deterministic checks run inside `extract_and_assess_invoice`, and are **re-run again independently** inside `tool_post_to_erp` before any ERP write:
+Six deterministic checks make up `assess_risk` (the agent can also run most of them one at a time), and all of them are **re-run independently** inside `tool_post_to_erp` before any ERP write, whichever tools the agent did or didn't call:
 
 1. **Field validation**: required fields, each line's qty × price, line items vs. the printed subtotal, subtotal + tax vs. the printed grand total, no negative amounts.
-2. **PO/GRN matching**: 2-way or 3-way, with the policy's 2% quantity / 1% price tolerances and under-receipt detection.
+2. **PO/GRN matching**: 2-way or 3-way, with the policy's 2% quantity / 1% price tolerances, under-receipt detection, and the invoice's vendor checked against the PO's.
 3. **Duplicate detection**: same vendor, invoice number and total as a processed invoice.
 4. **Prompt-injection scanning**: every text field, normalised, against instruction-override, auto-approval, review-bypass and role-manipulation patterns.
 5. **Approval limits**: only invoices under $500 may be auto-processed; $5,000+ is flagged for AP Manager approval.
@@ -69,12 +76,16 @@ Six deterministic checks run inside `extract_and_assess_invoice`, and are **re-r
 erp_agent/
 ├── api_server.py            # FastAPI: invoice jobs (SSE), process-invoice, ask-policy, review-queue
 ├── jobs.py                  # In-memory background job registry for the live routing slip
-├── settings.py              # Shared settings (one GEMINI_MODEL_ID for everything)
+├── settings.py              # Shared settings: GEMINI_MODEL_ID, AGENT_MODE, agent budgets
+├── mcp_server.py            # The read-only lookups as an MCP server (stdio)
 ├── build_index.py           # RAG index build (runs at container build time)
 ├── Dockerfile               # Backend image for Cloud Run
 ├── agents/
-│   ├── adk_agent.py         # The ADK Agent definition + instruction
-│   └── adk_tools.py         # Tools Gemini can call + independent re-verification logic
+│   ├── adk_agent.py         # The ADK Agent definition + instruction (goals and hard rules)
+│   ├── adk_tools.py         # Check tools, clarification drafts, posting with independent re-verification
+│   ├── investigation.py     # Read-only lookups: PO, goods receipt, vendor history, policy passages
+│   ├── budget.py            # Step / token / time budgets via ADK callbacks
+│   └── pipeline.py          # The fixed pipeline (AGENT_MODE=pipeline), same trace shape
 ├── extraction/
 │   ├── gemini_extractor.py  # Single-pass Gemini vision extraction
 │   ├── schema.py
@@ -85,8 +96,8 @@ erp_agent/
 ├── risk/                    # Duplicate detection (persisted ledger)
 ├── review/                  # Human review queue; approval posts to the ERP
 ├── erp/                     # Mock ERP (persisted) + idempotent, authorization-gated gateway
-├── evaluation/              # Extraction, RAG and agent evals (live Gemini calls)
-├── scripts/                 # Manual live runs of the agent / extractor
+├── evaluation/              # Extraction, RAG, agent and pipeline-vs-agent evals (live Gemini calls)
+├── scripts/                 # Manual live runs, and the sample / eval invoice generators
 ├── data/
 │   ├── sample_invoices/
 │   ├── policies/

@@ -12,10 +12,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-try:  # mcp 2.x renamed FastMCP to MCPServer
-    from mcp.server import MCPServer as _Server  # type: ignore[attr-defined]
-except ImportError:
-    from mcp.server.fastmcp import FastMCP as _Server
+from mcp.server import MCPServer
 
 from agents import investigation
 
@@ -26,7 +23,7 @@ READ_ONLY_TOOLS = (
     investigation.search_policy,
 )
 
-mcp = _Server("invoice-agent-lookups")
+mcp = MCPServer("invoice-agent-lookups")
 for fn in READ_ONLY_TOOLS:
     mcp.tool()(fn)
 

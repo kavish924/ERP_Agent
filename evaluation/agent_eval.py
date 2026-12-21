@@ -5,8 +5,6 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from google.genai.errors import ClientError
-
 from api_server import _run_agent
 from storage import db
 
@@ -59,14 +57,22 @@ def _post_was_refused(trace: list[dict]) -> bool:
     )
 
 
-async def _run_agent_with_retry(prompt: str, max_retries: int = 3, **kwargs):
+def _is_transient(exc: BaseException) -> bool:
+    """Gemini's per-minute quota (429) and its "high demand" overloads (503) pass."""
+    text = str(exc)
+    return any(marker in text for marker in ("RESOURCE_EXHAUSTED", "UNAVAILABLE", "503"))
+
+
+async def _run_agent_with_retry(prompt: str, max_retries: int = 4, **kwargs):
     for attempt in range(1, max_retries + 1):
         try:
             return await _run_agent(prompt, **kwargs)
-        except ClientError as e:
-            if "RESOURCE_EXHAUSTED" in str(e) and attempt < max_retries:
-                wait = 60  # per-minute quota — a fresh minute clears it
-                print(f"  Rate limited, waiting {wait}s before retry {attempt}/{max_retries}...")
+        except Exception as e:
+            if _is_transient(e) and attempt < max_retries:
+                wait = 60  # a fresh minute clears the quota; overloads usually pass as fast
+                print(
+                    f"  Gemini busy or rate limited, waiting {wait}s before retry {attempt}/{max_retries}..."
+                )
                 await asyncio.sleep(wait)
             else:
                 raise

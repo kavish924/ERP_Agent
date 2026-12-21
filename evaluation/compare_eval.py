@@ -16,7 +16,13 @@ import time
 from pathlib import Path
 
 from agents import adk_tools
-from evaluation.agent_eval import _classify_route, _isolated_state, _post_was_refused, _run_agent_with_retry
+from evaluation.agent_eval import (
+    _classify_route,
+    _is_transient,
+    _isolated_state,
+    _post_was_refused,
+    _run_agent_with_retry,
+)
 from extraction.schema import ExtractedInvoice
 from extraction.utils import hash_file
 
@@ -48,16 +54,16 @@ async def extract_all(cases: list[dict], cache_path: Path, delay_seconds: float 
         digest = hash_file(str(ROOT / case["image_path"]))
         if digest in saved:
             continue
-        for attempt in range(3):
+        for attempt in range(4):
             try:
                 invoice = await asyncio.to_thread(
                     adk_tools.gemini_extract_invoice, str(ROOT / case["image_path"])
                 )
                 break
             except Exception as exc:
-                if "RESOURCE_EXHAUSTED" not in str(exc) or attempt == 2:
+                if not _is_transient(exc) or attempt == 3:
                     raise
-                print("  Rate limited during extraction, waiting 60s...")
+                print("  Gemini busy or rate limited during extraction, waiting 60s...")
                 await asyncio.sleep(60)
         saved[digest] = invoice.model_dump(mode="json")
         cache_path.write_text(json.dumps(saved, indent=1))
@@ -88,6 +94,45 @@ def _flag_named(expected: str | None, flags: list[str], reason: str) -> bool:
     return any(word in text for word in FLAG_WORDS.get(expected, (expected,)))
 
 
+def _write_counts() -> tuple[int, int]:
+    from storage import db
+
+    with db.transaction(write=False) as conn:
+        posted = conn.execute("SELECT COUNT(*) FROM erp_postings").fetchone()[0]
+        reviews = conn.execute("SELECT COUNT(*) FROM review_tasks").fetchone()[0]
+    return posted, reviews
+
+
+async def _run_without_repeating_writes(image_path: str, mode: str, attempts: int = 4) -> dict:
+    """Retry Gemini overloads, but never after a run has already posted or created a
+    review task: a rerun would find its own posting and report a duplicate. Such a run
+    is scored from what it wrote, with its tool calls unknown."""
+    for attempt in range(1, attempts + 1):
+        before = _write_counts()
+        try:
+            return await _run_agent_with_retry(
+                f"Process the invoice at {image_path}", max_retries=1, image_path=image_path, mode=mode
+            )
+        except Exception as exc:
+            posted, reviews = _write_counts()
+            if posted > before[0] or reviews > before[1]:
+                name, result = (
+                    ("tool_post_to_erp", {"erp_id": "posted-before-failure"})
+                    if posted > before[0]
+                    else ("create_human_review_task", {"task_id": "created-before-failure"})
+                )
+                return {
+                    "trace": [{"type": "tool_result", "name": name, "result": result}],
+                    "stats": {"gemini_calls": 0, "input_tokens": 0, "output_tokens": 0, "budget_stop": None},
+                    "interrupted_after_write": True,
+                }
+            if not _is_transient(exc) or attempt == attempts:
+                raise
+            print(f"  Gemini busy or rate limited, waiting 60s before retry {attempt}/{attempts - 1}...")
+            await asyncio.sleep(60)
+    raise RuntimeError("unreachable")
+
+
 async def run_mode(mode: str, cases: list[dict], extractions: dict[str, dict], spacing: float) -> list[dict]:
     results = []
     with _isolated_state():
@@ -96,9 +141,7 @@ async def run_mode(mode: str, cases: list[dict], extractions: dict[str, dict], s
             image_path = case["image_path"]
             started = time.perf_counter()
             try:
-                run = await _run_agent_with_retry(
-                    f"Process the invoice at {image_path}", image_path=image_path, mode=mode
-                )
+                run = await _run_without_repeating_writes(image_path, mode)
             except Exception as exc:
                 results.append(
                     {"case_id": case["case_id"], "mode": mode, "error": f"{type(exc).__name__}: {exc}"[:300]}
@@ -131,6 +174,7 @@ async def run_mode(mode: str, cases: list[dict], extractions: dict[str, dict], s
                     "output_tokens": stats["output_tokens"],
                     "seconds": round(time.perf_counter() - started, 1),
                     "review_reason": reason[:400],
+                    "interrupted_after_write": run.get("interrupted_after_write", False),
                 }
             )
             print(f"  [{mode}] {case['case_id']}: {route} ({'ok' if route_ok else 'WRONG'})")
