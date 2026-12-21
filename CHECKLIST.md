@@ -83,16 +83,18 @@ Done: traces, structured logs, the `decisions` and `audit_events` tables, `GET /
 
 From the README's own "Known limitations".
 
-- [ ] Replace `authorized: bool` in `erp/erp_gateway.py` with a **signed approval record** (HMAC over invoice hash + decision + approver + timestamp); the gateway verifies the signature, not a boolean
-- [ ] Write the approval record to an append-only audit log
+Done: signed single-use approvals (`erp/approvals.py`), append-only audit tables enforced by triggers, rate limits and an upload cap (`rate_limit.py`), Litestream replication to R2, and Secret Manager deploy steps. The live demo deploy itself is Phase 7.
+
+- [x] Replace `authorized: bool` in `erp/erp_gateway.py` with a **signed approval record** (HMAC over invoice hash + decision + approver + timestamp); the gateway verifies the signature, not a boolean
+- [x] Write the approval record to an append-only audit log
 - [x] Move review queue, duplicate ledger and mock ERP from JSON files to a database (`storage/db.py`, SQLite, with one-time import of the old JSON state)
 - [x] Unique constraints + `BEGIN IMMEDIATE` transaction around check → post → record (holds across uvicorn workers)
 - [x] Concurrency tests: two reviewers approving at once, and several processes posting the same invoice → exactly one ERP record (`tests/test_storage.py`)
-- [ ] Commit the in-progress `storage/db.py` / `adk_tools.py` / `test_storage.py` changes and push the 3 local-only commits to GitHub
+- [x] Commit the in-progress `storage/db.py` / `adk_tools.py` / `test_storage.py` changes and push the 3 local-only commits to GitHub
 - [x] Remove the now-redundant in-process `POSTING_LOCK` in `erp/erp_gateway.py`, or document why it stays (documented: threads queue in-process; the SQLite transaction is the guarantee)
-- [ ] SQLite on Cloud Run still resets on restart: move to Cloud SQL Postgres (or mount a volume) for the deployed demo
-- [ ] Rate-limit `/process-invoice` and cap upload size
-- [ ] Move `GOOGLE_API_KEY` and `REVIEWER_KEYS` to Secret Manager in the deploy instructions
+- [x] SQLite on Cloud Run still resets on restart: replicated to Cloudflare R2 with Litestream (`deploy/`), restored on start
+- [x] Rate-limit `/process-invoice` and cap upload size
+- [x] Move `GOOGLE_API_KEY` and `REVIEWER_KEYS` to Secret Manager in the deploy instructions
 
 **Exit gate:** no boolean trust boundary; state survives restarts in the deployed app.
 
@@ -133,7 +135,7 @@ call that a pipeline. Give the model real decisions while keeping code as the ga
 
 - [ ] Dated eval results: 30+ agent cases, 15+ injection cases, 0 harmful ERP writes
 - [ ] Green CI with guardrail tests
-- [ ] Per-invoice traces with cost and latency
-- [ ] Signed approvals and database-backed state (database part done locally, not yet pushed)
+- [x] Per-invoice traces with cost and latency
+- [x] Signed approvals and database-backed state
 - [ ] Agent-vs-pipeline comparison published
 - [ ] Live link + demo video in the README
