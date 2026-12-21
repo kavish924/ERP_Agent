@@ -1,3 +1,5 @@
+import re
+
 from extraction.schema import ExtractedInvoice
 
 from .mock_data import get_grn, get_po
@@ -28,6 +30,8 @@ def match_invoice(invoice: ExtractedInvoice) -> MatchResult:
         return result
 
     result.match_type = "2-way"
+    if _vendor_key(invoice.vendor_name) != _vendor_key(po.vendor_name):
+        result.mismatches.append(f"vendor '{invoice.vendor_name}' is not the vendor on {po.po_number}")
     _compare_lines_to_po(invoice, po, result)
 
     grn = get_grn(invoice.po_number)
@@ -37,6 +41,19 @@ def match_invoice(invoice: ExtractedInvoice) -> MatchResult:
 
     result.matched = len(result.mismatches) == 0
     return result
+
+
+_COMPANY_SUFFIXES = {"inc", "co", "corp", "company", "ltd", "llc", "limited", "plc"}
+
+
+def _vendor_key(name: str) -> str:
+    """Vendor names compared without case, punctuation or a trailing company suffix, so
+    "Northgate Hardware Co." matches "Northgate Hardware Co" but "Apex Office Supply"
+    doesn't match "Acme Office Supplies"."""
+    words = re.sub(r"[^a-z0-9]+", " ", (name or "").lower()).split()
+    while words and words[-1] in _COMPANY_SUFFIXES:
+        words.pop()
+    return " ".join(words)
 
 
 def _find_matching_po_line(inv_line, remaining_po_lines):

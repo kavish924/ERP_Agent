@@ -25,7 +25,7 @@ def _classify_route(trace: list[dict]) -> tuple[str | None, list[str]]:
     risk_flags: list[str] = []
 
     for step in trace:
-        if step["type"] == "tool_result" and step["name"] == "extract_and_assess_invoice":
+        if step["type"] == "tool_result" and step["name"] in ("assess_risk", "extract_and_assess_invoice"):
             result = step["result"]
             if isinstance(result, dict):
                 risk_flags = result.get("risk_flags", [])
@@ -59,10 +59,10 @@ def _post_was_refused(trace: list[dict]) -> bool:
     )
 
 
-async def _run_agent_with_retry(prompt: str, max_retries: int = 3):
+async def _run_agent_with_retry(prompt: str, max_retries: int = 3, **kwargs):
     for attempt in range(1, max_retries + 1):
         try:
-            return await _run_agent(prompt)
+            return await _run_agent(prompt, **kwargs)
         except ClientError as e:
             if "RESOURCE_EXHAUSTED" in str(e) and attempt < max_retries:
                 wait = 60  # per-minute quota — a fresh minute clears it

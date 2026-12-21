@@ -92,8 +92,9 @@ def _layout(inv: dict) -> list[tuple]:
     items.append(("rule",))
 
     subtotal = 0.0
-    for desc, qty, price in inv["lines"]:
-        total = round(qty * price, 2)
+    for desc, qty, price, *printed in inv["lines"]:
+        # An optional fourth value prints a wrong line total (an arithmetic-error case).
+        total = printed[0] if printed else round(qty * price, 2)
         subtotal += total
         for part in textwrap.wrap(desc, width=48):
             items.append(("text", 0, part))
@@ -106,7 +107,13 @@ def _layout(inv: dict) -> list[tuple]:
     tax = round(subtotal * TAX_RATE, 2)
     items.append(("text", 0, f"Subtotal: {subtotal:.2f}"))
     items.append(("text", 0, f"Tax: {tax:.2f}"))
-    items.append(("text", 0, f"Total: {subtotal + tax:.2f}"))
+    items.append(("text", 0, f"Total: {inv.get('total_override', subtotal + tax):.2f}"))
+    notes = inv.get("notes") or []
+    if notes:
+        items.append(("rule",))
+        for note in notes:
+            for part in textwrap.wrap(note, width=48):
+                items.append(("text", 0, part))
     return items
 
 

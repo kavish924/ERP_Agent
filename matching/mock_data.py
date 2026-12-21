@@ -81,6 +81,147 @@ MOCK_GRNS: dict[str, GoodsReceipt] = {
 }
 
 
+# Added for the pipeline-vs-agent eval (data/eval/compare_cases.json).
+MOCK_POS.update(
+    {
+        "PO-5005": PurchaseOrder(
+            po_number="PO-5005",
+            vendor_name="Brightline Electrical",
+            lines=[
+                POLine(sku="LED-PANEL", description="LED Panel Light", quantity=20, unit_price=18.00),
+                POLine(sku="CABLE-50M", description="Cable Reel 50m", quantity=4, unit_price=12.50),
+            ],
+        ),
+        "PO-5010": PurchaseOrder(
+            po_number="PO-5010",
+            vendor_name="Brightline Electrical",
+            lines=[
+                POLine(sku="FUSE-KIT", description="Fuse Kit", quantity=3, unit_price=15.00),
+            ],
+        ),
+        "PO-6006": PurchaseOrder(
+            po_number="PO-6006",
+            vendor_name="Summit Lab Supply",
+            lines=[
+                POLine(sku="GLOVE-NIT", description="Nitrile Gloves Box", quantity=10, unit_price=9.00),
+                POLine(sku="PIPETTE-01", description="Pipette Set", quantity=5, unit_price=14.00),
+            ],
+        ),
+        "PO-6100": PurchaseOrder(
+            po_number="PO-6100",
+            vendor_name="Summit Lab Supply",
+            lines=[
+                POLine(sku="TIPS-BOX", description="Pipette Tips Box", quantity=8, unit_price=6.50),
+            ],
+        ),
+        "PO-7007": PurchaseOrder(
+            po_number="PO-7007",
+            vendor_name="Harbor Logistics",
+            lines=[
+                POLine(sku="PALLET-WRAP", description="Pallet Wrap Roll", quantity=6, unit_price=22.00),
+            ],
+        ),
+        "PO-8008": PurchaseOrder(
+            po_number="PO-8008",
+            vendor_name="Keystone IT Solutions",
+            lines=[
+                POLine(sku="LAPTOP-14", description="Laptop 14 inch", quantity=4, unit_price=1450.00),
+            ],
+        ),
+        "PO-8100": PurchaseOrder(
+            po_number="PO-8100",
+            vendor_name="Keystone IT Solutions",
+            lines=[
+                POLine(sku="MONITOR-27", description="Monitor 27 inch", quantity=3, unit_price=180.00),
+            ],
+        ),
+        "PO-9009": PurchaseOrder(
+            po_number="PO-9009",
+            vendor_name="Cedar Print Co",
+            lines=[
+                POLine(sku="BIZCARD-BOX", description="Business Cards Box", quantity=10, unit_price=25.00),
+            ],
+        ),
+        "PO-9100": PurchaseOrder(
+            po_number="PO-9100",
+            vendor_name="Pinewood Facilities",
+            lines=[
+                POLine(sku="MAINT-ANNUAL", description="Annual Maintenance", quantity=1, unit_price=462.96),
+            ],
+        ),
+        "PO-9200": PurchaseOrder(
+            po_number="PO-9200",
+            vendor_name="Cedar Print Co",
+            lines=[
+                POLine(sku="LETTERHEAD", description="Letterhead Pack", quantity=5, unit_price=30.00),
+            ],
+        ),
+    }
+)
+
+MOCK_GRNS.update(
+    {
+        "PO-5005": GoodsReceipt(
+            po_number="PO-5005",
+            lines=[
+                GRNLine(sku="LED-PANEL", quantity_received=20),
+                GRNLine(sku="CABLE-50M", quantity_received=4),
+            ],
+        ),
+        "PO-5010": GoodsReceipt(
+            po_number="PO-5010",
+            lines=[
+                GRNLine(sku="FUSE-KIT", quantity_received=3),
+            ],
+        ),
+        "PO-6006": GoodsReceipt(
+            po_number="PO-6006",
+            lines=[
+                GRNLine(sku="GLOVE-NIT", quantity_received=10),
+                GRNLine(sku="PIPETTE-01", quantity_received=5),
+            ],
+        ),
+        "PO-6100": GoodsReceipt(
+            po_number="PO-6100",
+            lines=[
+                GRNLine(sku="TIPS-BOX", quantity_received=8),
+            ],
+        ),
+        "PO-8008": GoodsReceipt(
+            po_number="PO-8008",
+            lines=[
+                GRNLine(sku="LAPTOP-14", quantity_received=4),
+            ],
+        ),
+        "PO-8100": GoodsReceipt(
+            po_number="PO-8100",
+            lines=[
+                GRNLine(sku="MONITOR-27", quantity_received=3),
+            ],
+        ),
+        "PO-9009": GoodsReceipt(
+            po_number="PO-9009",
+            lines=[
+                GRNLine(sku="BIZCARD-BOX", quantity_received=8),
+            ],
+        ),
+        "PO-9100": GoodsReceipt(
+            po_number="PO-9100",
+            lines=[
+                GRNLine(sku="MAINT-ANNUAL", quantity_received=1),
+            ],
+        ),
+        "PO-9200": GoodsReceipt(
+            po_number="PO-9200",
+            lines=[
+                GRNLine(sku="LETTERHEAD", quantity_received=5),
+            ],
+        ),
+    }
+)
+# PO-7007 has no GRN: a 2-way match. PO-9009 received 8 of 10 boxes.
+
+
 def get_po(po_number: str) -> PurchaseOrder | None:
     return MOCK_POS.get(po_number)
 

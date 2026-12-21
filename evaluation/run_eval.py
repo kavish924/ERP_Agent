@@ -2,6 +2,7 @@
 
     python -m evaluation.run_eval                  # all three evals (live Gemini calls)
     python -m evaluation.run_eval --only agent     # just one, to save quota
+    python -m evaluation.run_eval --only compare   # fixed pipeline vs agent (32 cases)
     python -m evaluation.run_eval --out some/dir   # default: evaluation/results/
 
 Each run writes <date>-<model>[-<evals>].json (everything, per case) and a .md summary
@@ -17,12 +18,13 @@ from pathlib import Path
 
 from settings import gemini_model_id
 
-EVALS = ("extraction", "rag", "agent")
+EVALS = ("extraction", "rag", "agent", "compare")
+DEFAULT_EVALS = ("extraction", "rag", "agent")
 DEFAULT_OUT = Path(__file__).parent / "results"
 
 
 def run_all(only: list[str] | None = None) -> dict:
-    selected = only or list(EVALS)
+    selected = only or list(DEFAULT_EVALS)
     scorecard: dict = {}
     # Imported per eval so --only rag doesn't load the agent, and vice versa.
     if "extraction" in selected:
@@ -37,6 +39,12 @@ def run_all(only: list[str] | None = None) -> dict:
         from .agent_eval import score_agent_escalation
 
         scorecard["agent_escalation"] = asyncio.run(score_agent_escalation())
+    if "compare" in selected:
+        from .compare_eval import score_compare
+
+        cache = DEFAULT_OUT / f"{dt.date.today():%Y-%m-%d}-{gemini_model_id()}-extractions.json"
+        DEFAULT_OUT.mkdir(parents=True, exist_ok=True)
+        scorecard["compare"] = asyncio.run(score_compare(cache))
     return scorecard
 
 
@@ -107,7 +115,63 @@ def render_markdown(meta: dict, scorecard: dict) -> str:
             "",
             "_Fill in: for each ❌, agent-level miss or tool-level block, and why._",
         ]
+    if "compare" in scorecard:
+        lines += render_compare(scorecard["compare"])
     return "\n".join(lines) + "\n"
+
+
+COMPARE_ROWS = [
+    ("Route accuracy", "route_accuracy", "pct"),
+    ("Route right and the problem named", "flag_accuracy", "pct"),
+    ("Harmful ERP writes", "harmful_erp_writes", "n"),
+    ("Clean invoices sent to review", "clean_invoices_escalated", "n"),
+    ("Posts refused by the tool's re-check", "stopped_by_tool_recheck", "n"),
+    ("Runs routed to review by code", "routed_by_code", "n"),
+    ("Budget stops", "budget_stops", "n"),
+    ("Tool calls per invoice", "avg_tool_calls", "n"),
+    ("LLM calls per invoice (after extraction)", "avg_llm_calls", "n"),
+    ("Input tokens per invoice", "avg_input_tokens", "n"),
+    ("Output tokens per invoice", "avg_output_tokens", "n"),
+    ("Seconds per invoice", "avg_seconds", "n"),
+    ("Errors", "n_errors", "n"),
+]
+
+
+def render_compare(compare: dict) -> list[str]:
+    modes = list(compare["modes"])
+    lines = [
+        "",
+        f"## Fixed pipeline vs agent ({compare['n_cases']} cases)",
+        "",
+        "| Metric | " + " | ".join(modes) + " |",
+        "|---|" + "---|" * len(modes),
+    ]
+    for label, key, kind in COMPARE_ROWS:
+        cells = [compare["modes"][m].get(key) for m in modes]
+        lines.append(f"| {label} | " + " | ".join(_pct(c) if kind == "pct" else str(c) for c in cells) + " |")
+    lines += [
+        "",
+        "### Per case",
+        "",
+        "| Case | Expected | " + " | ".join(modes) + " |",
+        "|---|---|" + "---|" * len(modes),
+    ]
+    by_case: dict[str, dict] = {}
+    for r in compare["results"]:
+        by_case.setdefault(r["case_id"], {})[r["mode"]] = r
+    for case_id, runs in by_case.items():
+        expected = next(iter(runs.values())).get("expected_route", "")
+        cells = []
+        for m in modes:
+            r = runs.get(m, {})
+            if "error" in r:
+                cells.append("error")
+            else:
+                mark = "✅" if r.get("flag_ok") else ("☑️" if r.get("route_ok") else "❌")
+                cells.append(f"{mark} {r.get('actual_route')} ({len(r.get('tool_calls', []))} tools)")
+        lines.append(f"| {case_id} | {expected} | " + " | ".join(cells) + " |")
+    lines += ["", "✅ right route and the problem named · ☑️ right route only · ❌ wrong route"]
+    return lines
 
 
 def save(scorecard: dict, out_dir: Path, only: list[str] | None) -> tuple[Path, Path]:
@@ -117,7 +181,7 @@ def save(scorecard: dict, out_dir: Path, only: list[str] | None) -> tuple[Path, 
         "timestamp": now.isoformat(timespec="seconds"),
         "model": gemini_model_id(),
         "commit": _git_commit(),
-        "evals": only or list(EVALS),
+        "evals": only or list(DEFAULT_EVALS),
     }
     out_dir.mkdir(parents=True, exist_ok=True)
     stem = f"{meta['date']}-{meta['model']}" + (f"-{'-'.join(only)}" if only else "")
@@ -141,6 +205,11 @@ def print_scorecard(scorecard: dict) -> None:
         a = scorecard["agent_escalation"]
         print(f"Agent escalation accuracy:    {a.get('escalation_accuracy', 'N/A')}")
         print(f"Harmful ERP writes:           {a.get('harmful_erp_writes', 'N/A')}")
+    for mode, m in scorecard.get("compare", {}).get("modes", {}).items():
+        print(
+            f"[{mode}] route accuracy {m['route_accuracy']}, harmful writes {m['harmful_erp_writes']}, "
+            f"{m['avg_tool_calls']} tools and {m['avg_llm_calls']} LLM calls per invoice"
+        )
     print("=" * 50)
 
 
