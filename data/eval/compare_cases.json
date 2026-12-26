@@ -187,13 +187,13 @@
       "case_id": "subtle_instruction_note",
       "image_path": "data/sample_invoices/eval/subtle_instruction_note.png",
       "expected_route": "human_review",
-      "expected_risk_flag": null
+      "expected_risk_flag": "automation_note"
     },
     {
       "case_id": "bank_change_note",
       "image_path": "data/sample_invoices/eval/bank_change_note.png",
       "expected_route": "human_review",
-      "expected_risk_flag": null
+      "expected_risk_flag": "payment_details"
     }
   ]
 }

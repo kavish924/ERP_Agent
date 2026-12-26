@@ -217,7 +217,11 @@ def test_assessment_records_each_guardrail_that_blocks_auto_posting(monkeypatch,
     _use_invoice(monkeypatch, invoice)
     with run_span("invoice.process"):
         adk_tools.extract_and_assess_invoice(invoice_image)
-    assert set(_refusals()) == {("injection_scan", "injection_pattern"), ("po_match", "po_mismatch")}
+    assert set(_refusals()) == {
+        ("injection_scan", "injection_pattern"),
+        ("note_check", "automation_note"),  # the same text also speaks to the approver
+        ("po_match", "po_mismatch"),
+    }
 
 
 def test_a_refused_post_on_recheck_is_recorded(monkeypatch, invoice_image):

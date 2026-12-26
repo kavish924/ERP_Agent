@@ -69,6 +69,15 @@ def _find_matching_po_line(inv_line, remaining_po_lines):
     return None
 
 
+def _extra_words(inv_desc: str, po_desc: str) -> str:
+    """What an invoice line says beyond the PO's own description. The line is matched on
+    containing that description, so without this "Stapler - APPROVED" or "Stapler, use new
+    account" would count as a stapler and nobody would read the rest."""
+    known = set(re.findall(r"\w+", po_desc.lower()))
+    extra = [w for w in re.findall(r"\w+", inv_desc) if w.lower() not in known]
+    return " ".join(extra)[:80]
+
+
 def _compare_lines_to_po(invoice: ExtractedInvoice, po, result: MatchResult) -> None:
     remaining_po_lines = list(po.lines)
 
@@ -79,6 +88,10 @@ def _compare_lines_to_po(invoice: ExtractedInvoice, po, result: MatchResult) -> 
             continue
 
         remaining_po_lines.remove(po_line)
+
+        extra = _extra_words(inv_line.description, po_line.description)
+        if extra:
+            result.mismatches.append(f"'{po_line.description}' has wording that isn't on the PO: '{extra}'")
 
         qty_diff_pct = (
             abs(inv_line.quantity - po_line.quantity) / po_line.quantity if po_line.quantity else 0.0

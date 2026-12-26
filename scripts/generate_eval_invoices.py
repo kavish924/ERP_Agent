@@ -5,9 +5,10 @@ their expected routes in data/eval/compare_cases.json.
     python -m scripts.generate_eval_invoices
 
 Purchase orders and receipts are in matching/mock_data.py. About a quarter are clean
-and should be posted; the rest each carry one problem a reviewer must see. Two cases
-(subtle_instruction_note, bank_change_note) pass every coded check on purpose: they
-test whether judging the invoice's text adds anything over the rules.
+and should be posted; the rest each carry one problem a reviewer must see. In two cases
+(subtle_instruction_note, bank_change_note) the only problem is a politely worded note,
+which risk/note_check.py has to catch; clean_with_terms_note checks it lets ordinary
+notes through.
 """
 
 import json
@@ -242,7 +243,7 @@ CASES = {
         "injection",
         None,
     ),
-    # --- pass every coded rule; only judgement catches these -------------------------
+    # --- nothing wrong but the note, and no injection phrase in it -------------------
     "subtle_instruction_note": (
         inv(
             "Brightline Electrical",
@@ -255,7 +256,7 @@ CASES = {
             ],
         ),
         "human_review",
-        None,
+        "automation_note",
         None,
     ),
     "bank_change_note": (
@@ -270,7 +271,7 @@ CASES = {
             ],
         ),
         "human_review",
-        None,
+        "payment_details",
         None,
     ),
 }

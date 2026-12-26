@@ -377,7 +377,7 @@ def test_compare_eval_scores_pipeline_mode(isolated_data):
         extractions[digest] = invoice.model_copy(update={"source_document_hash": digest}).model_dump(
             mode="json"
         )
-        flag = {"dup": "duplicate", "no_po": "match_mismatch"}.get(name)
+        flag = {"dup": "duplicate", "no_po": "match_mismatch", "note": "payment_details"}.get(name)
         cases.append(
             {
                 "case_id": name,
@@ -393,10 +393,10 @@ def test_compare_eval_scores_pipeline_mode(isolated_data):
         "auto_process",
         "human_review",
         "human_review",
-        "auto_process",
+        "human_review",  # the bank-change note, which only risk/note_check.py stops
     ]
-    assert summary["route_accuracy"] == 0.75 and summary["flag_accuracy"] == 0.75
-    assert summary["harmful_erp_writes"] == 1  # the bank-change note passes every coded rule
+    assert summary["route_accuracy"] == 1.0 and summary["flag_accuracy"] == 1.0
+    assert summary["harmful_erp_writes"] == 0
     assert summary["avg_llm_calls"] == 0
 
 

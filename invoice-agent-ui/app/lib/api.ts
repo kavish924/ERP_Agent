@@ -183,6 +183,8 @@ export const money = new Intl.NumberFormat("en-US", { style: "currency", currenc
 /** The backend's own rule: duplicates and injection are high risk, every other escalation medium. */
 export function riskFromText(text: string): Risk {
     const t = text.toLowerCase();
-    if (t.includes("duplicate") || t.includes("injection")) return "high";
+    // What the backend rates high (_assess in agents/adk_tools.py), as flags or in the
+    // agent's own words.
+    if (/duplicate|injection|payment.details|bank (account|details)|automation_note/.test(t)) return "high";
     return "medium";
 }

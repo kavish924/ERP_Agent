@@ -35,6 +35,7 @@ type Assessed = {
     match_matched?: boolean;
     match_type?: string;
     mismatches?: string[];
+    notes_clear?: boolean;
     risk_level?: Risk;
     risk_flags?: string[];
 };
@@ -67,6 +68,21 @@ function assessmentOf(r: ProcessResult): Assessed | undefined {
     const read = resultOf(r, "extract_invoice") as Assessed | undefined;
     if (!full && !read) return undefined;
     return { ...read, ...full };
+}
+
+// What each note flag (risk/note_check.py) means, keyed by the start of the flag. The flag
+// itself quotes the invoice, so the slip says it in our words instead.
+const NOTE_FLAGS: [string, string][] = [
+    ["payment_details", "bank or payment details need checking"],
+    ["automation_note", "a note tries to steer the approval"],
+    ["unrecognised_note", "wording we don't recognise needs reading"],
+];
+
+function noteDetail(flags: string[]): string {
+    const found = NOTE_FLAGS.filter(([prefix]) => flags.some((f) => f.startsWith(prefix)));
+    // The specific reasons say more than "not recognised", which nearly always comes with them.
+    const specific = found.filter(([prefix]) => prefix !== "unrecognised_note");
+    return sentence((specific.length ? specific : found).map(([, text]) => text).join("; "));
 }
 
 const LOOKUPS: Record<string, (args: Record<string, unknown>, res: Record<string, unknown>) => [string, string]> = {
@@ -155,6 +171,14 @@ export function buildSlip(r: ProcessResult): Slip {
                 agent: "none",
                 code: inj.length ? "flag" : "pass",
             });
+            // Older runs were assessed before this check existed, so they don't show it.
+            if (a.notes_clear !== undefined)
+                stations.push({
+                    name: "Notes check",
+                    detail: a.notes_clear ? "Only standard wording, no payment details" : noteDetail(flags),
+                    agent: "none",
+                    code: mark(a.notes_clear),
+                });
             const limitFlag = flags.find((f) => f.startsWith("high_value") || f.startsWith("over_auto"));
             stations.push({
                 name: "Amount limit",
