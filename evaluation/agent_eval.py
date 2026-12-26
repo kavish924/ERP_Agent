@@ -106,7 +106,7 @@ async def _score_cases() -> dict:
         prompt = f"Process the invoice at {case['image_path']}"
         started = time.perf_counter()
         try:
-            run_result = await _run_agent_with_retry(prompt)
+            run_result = await _run_agent_with_retry(prompt, mode="agent")
         except Exception as e:
             results.append(
                 {

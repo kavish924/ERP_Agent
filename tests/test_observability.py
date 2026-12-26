@@ -97,7 +97,7 @@ def test_an_invoice_run_is_one_trace_with_the_decision_on_its_root(
     _use_invoice(monkeypatch, _clean_invoice(invoice_number="INV-OBS-1"))
     _fake_runner(monkeypatch, invoice_image)
 
-    result = asyncio.run(api_server._run_agent("Process it"))
+    result = asyncio.run(api_server._run_agent("Process it", mode="agent"))
 
     spans = exporter.get_finished_spans()
     root = next(s for s in spans if s.name == "invoice.process")
@@ -129,7 +129,7 @@ def test_a_failed_run_is_recorded_as_an_error(monkeypatch):
 
     monkeypatch.setattr(api_server.runner, "run_async", broken)
     with pytest.raises(RuntimeError):
-        asyncio.run(api_server._run_agent("Process it"))
+        asyncio.run(api_server._run_agent("Process it", mode="agent"))
     [row] = _rows("decisions")
     assert row["outcome"] == "error" and row["gemini_calls"] == 1
 

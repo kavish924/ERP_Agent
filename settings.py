@@ -25,7 +25,9 @@ def gemini_model_id() -> str:
 
 
 AGENT_MODES = ("agent", "pipeline")
-DEFAULT_AGENT_MODE = "agent"
+# Both modes made the same, correct decisions on the 32 comparison invoices; the pipeline
+# made them without an LLM call (README, "Pipeline vs agent").
+DEFAULT_AGENT_MODE = "pipeline"
 
 
 def agent_mode() -> str:

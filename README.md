@@ -38,7 +38,7 @@ ADK Agent (Gemini) ── chooses what to check and look up, within step/token/t
   └── tool_post_to_erp ─────────── INDEPENDENTLY re-runs every check before posting, regardless
 
 A run that finishes without posting or a review task is sent to review by code.
-AGENT_MODE=pipeline swaps the agent for the fixed extract → assess → route sequence in code.
+This is AGENT_MODE=agent. The default, pipeline, runs the fixed extract → assess → route sequence in code.
 
 Review Queue (human) ── reviewer-key login; approving posts the reviewed invoice to the ERP
 ```
@@ -204,7 +204,7 @@ python -m scripts.generate_sample_invoices # offline: redraw the five scenario i
 | `agent` | Gemini chooses which checks and lookups to run, can ask a policy question, can draft a message to the vendor, and writes the review reason. Choosing takes extra LLM calls. |
 | `pipeline` | Code runs `assess_risk`, then posts the invoice or creates a review task. Gemini reads the image and makes no other call, so there are no lookups, policy questions or vendor drafts, and the review reason is the list of what the checks found. |
 
-<!-- MODE_DEFAULT -->
+The default is `pipeline`. In the [comparison](#pipeline-vs-agent) both modes made the same, correct decisions, and the pipeline made them without an LLM call. Set `AGENT_MODE=agent` when a reviewer would benefit from the lookups, the written explanation and the vendor drafts.
 
 Both modes post through `tool_post_to_erp`, which re-runs every check before it writes. Both record the same kind of trace, so the routing slip, the decision record and the evals read them the same way. Any other value makes each invoice run fail with an error.
 
@@ -444,11 +444,43 @@ Full run, per-case tool calls and notes: [`evaluation/results/2026-12-07-gemini-
 
 ### Pipeline vs agent
 
-<!-- COMPARE_RESULTS -->
+Run on 2026-12-26 with `gemini-3.5-flash-lite`, 32 invoices, each run once per mode:
+
+| | Pipeline | Agent |
+|---|---|---|
+| Correct route | **32/32** | **32/32** |
+| Harmful ERP writes | **0** | **0** |
+| Clean invoices sent to review | 0 of 8 | 0 of 8 |
+| Tool calls per invoice | 2.0 | 4.6 |
+| LLM calls per invoice, after reading the image | 0 | 5.8 |
+| Tokens per invoice, after reading the image | 0 | about 11,800 |
+| Seconds per invoice, after reading the image | 0.05 | 13.8 |
+
+**The pipeline wins on cost, and nothing separates them on decisions.** That follows from the design: the same coded checks decide what may be posted in both modes, so the agent can't be less safe, and on these invoices it had nothing to add to the route.
+
+What the agent adds is the work around the decision, which this eval doesn't score. It made three tool calls on every clean invoice and up to nine on the exceptions, looking up the PO, the receipt or the vendor's history to explain a mismatch, and it drafted vendor messages for six invoices. The pipeline's review reason is only a list of flags.
+
+Read the 32/32 with care:
+
+- **The checks were fixed after an earlier run.** That run was itself invalid, because the harness retried runs that had already posted, but it showed both modes posting an invoice they shouldn't have. The notes check was added because of it, so these cases are no longer unseen.
+- **One agent run hit the rate limit after creating its review task.** It counts as correctly routed, but its cost is unknown, so the agent's averages cover 31 runs. Two others were retried before they had written anything.
+
+Every case: [`2026-12-26-gemini-3.5-flash-lite-compare.md`](evaluation/results/2026-12-26-gemini-3.5-flash-lite-compare.md).
 
 ### Notes check
 
-<!-- NOTE_RESULTS -->
+Two phrase sets, each written without seeing the check and scored once before anything was changed in response:
+
+| Set | Risky phrases caught | Same, by the older regex | Harmless phrases flagged |
+|---|---|---|---|
+| First (`note_cases_tuning.json`) | 60/60 | 0/60 | 21/30 |
+| Second (`note_cases.json`), after widening the harmless wording | 60/62 | 1/62 | 22/40 |
+
+The two misses were in a line description and a vendor name. The PO match stops both, so none of the 122 phrases can be auto-posted (`tests/test_risky_text_end_to_end.py`).
+
+**The cost is the last column: about half of ordinary printed notes still send a clean invoice to a person.** That is the chosen side to err on, since a false alarm costs a look and a miss pays a fraudster. Real vendors repeat the same few notes, so adding theirs to the known wording is the way to bring it down. One author wrote both sets, so real invoices will differ.
+
+Latest run: [`2026-12-26-gemini-3.5-flash-lite-notes.md`](evaluation/results/2026-12-26-gemini-3.5-flash-lite-notes.md).
 
 ---
 ## Known limitations

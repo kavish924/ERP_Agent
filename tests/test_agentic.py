@@ -10,6 +10,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 import api_server
+import settings
 from agents import adk_tools, budget, investigation, pipeline
 from erp import mock_erp
 from extraction.schema import ExtractedInvoice, InvoiceLine
@@ -252,6 +253,12 @@ def test_agent_that_stops_without_deciding_is_sent_to_review(monkeypatch, use_in
     result = asyncio.run(api_server._run_agent(f"Process the invoice at {invoice_image}", mode="agent"))
     assert decisions.classify(result["trace"])["outcome"] == "escalated"
     assert "ended without" in result["trace"][0]["args"]["reason"]
+
+
+def test_the_pipeline_is_the_default_mode(monkeypatch):
+    # It won the comparison on cost; see "Pipeline vs agent" in the README.
+    monkeypatch.delenv("AGENT_MODE", raising=False)
+    assert settings.agent_mode() == "pipeline"
 
 
 def test_routed_runs_are_left_alone(monkeypatch, use_invoice, invoice_image):
