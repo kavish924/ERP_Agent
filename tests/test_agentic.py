@@ -255,10 +255,9 @@ def test_agent_that_stops_without_deciding_is_sent_to_review(monkeypatch, use_in
     assert "ended without" in result["trace"][0]["args"]["reason"]
 
 
-def test_the_pipeline_is_the_default_mode(monkeypatch):
-    # It won the comparison on cost; see "Pipeline vs agent" in the README.
+def test_the_agent_is_the_default_mode(monkeypatch):
     monkeypatch.delenv("AGENT_MODE", raising=False)
-    assert settings.agent_mode() == "pipeline"
+    assert settings.agent_mode() == "agent"
 
 
 def test_routed_runs_are_left_alone(monkeypatch, use_invoice, invoice_image):

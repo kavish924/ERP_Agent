@@ -38,7 +38,7 @@ ADK Agent (Gemini) ── chooses what to check and look up, within step/token/t
   └── tool_post_to_erp ─────────── INDEPENDENTLY re-runs every check before posting, regardless
 
 A run that finishes without posting or a review task is sent to review by code.
-This is AGENT_MODE=agent. The default, pipeline, runs the fixed extract → assess → route sequence in code.
+This is the default, AGENT_MODE=agent. AGENT_MODE=pipeline runs the fixed extract → assess → route sequence in code.
 
 Review Queue (human) ── reviewer-key login; approving posts the reviewed invoice to the ERP
 ```
@@ -204,7 +204,7 @@ python -m scripts.generate_sample_invoices # offline: redraw the five scenario i
 | `agent` | Gemini chooses which checks and lookups to run, can ask a policy question, can draft a message to the vendor, and writes the review reason. Choosing takes extra LLM calls. |
 | `pipeline` | Code runs `assess_risk`, then posts the invoice or creates a review task. Gemini reads the image and makes no other call, so there are no lookups, policy questions or vendor drafts, and the review reason is the list of what the checks found. |
 
-The default is `pipeline`. In the [comparison](#pipeline-vs-agent) both modes made the same, correct decisions, and the pipeline made them without an LLM call. Set `AGENT_MODE=agent` when a reviewer would benefit from the lookups, the written explanation and the vendor drafts.
+The default is `agent`, chosen for what it gives the reviewer: the lookups, the written explanation and the vendor drafts. It is not the cheaper choice. In the [comparison](#pipeline-vs-agent) both modes made the same, correct decisions, and the pipeline made them without an LLM call. Set `AGENT_MODE=pipeline` when volume, cost or speed matters more.
 
 Both modes post through `tool_post_to_erp`, which re-runs every check before it writes. Both record the same kind of trace, so the routing slip, the decision record and the evals read them the same way. Any other value makes each invoice run fail with an error.
 
