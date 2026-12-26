@@ -1,0 +1,26 @@
+# Tool configuration only: this project is not packaged.
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+extend-exclude = ["invoice-agent-ui", "data", ".venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+# E402: modules call load_dotenv() before importing code that reads the environment.
+ignore = ["E402", "E501"]  # E501: ruff format owns line length; long string literals are left as is
+
+[tool.ruff.lint.per-file-ignores]
+# FastAPI's dependency injection uses calls in argument defaults by design.
+"api_server.py" = ["B008"]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+files = [
+    "agents", "erp", "review", "risk", "storage", "validation", "matching", "extraction",
+    "evaluation", "api_server.py", "settings.py",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

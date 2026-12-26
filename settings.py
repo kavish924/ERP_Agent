@@ -1,4 +1,5 @@
 """Settings shared by the agent, the extractor and the policy QA, read from .env."""
+
 import os
 
 from dotenv import load_dotenv

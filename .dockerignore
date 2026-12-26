@@ -21,3 +21,6 @@ data/*.tmp
 
 .claude/
 .git/
+data/app.db
+data/app.db-wal
+data/app.db-shm

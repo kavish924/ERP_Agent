@@ -18,8 +18,6 @@ export type SampleInvoice = {
     image: string;
     imageWidth: number;
     imageHeight: number;
-    // The fixture PNGs are cut mid-line at the bottom; hide that sliver.
-    cropBottom: number;
     vendor: string;
     number: string;
     date: string;
@@ -116,8 +114,7 @@ export const SAMPLES: SampleInvoice[] = [
         note: "Matches its PO and goods receipt",
         image: "/samples/clean_happy_path.png",
         imageWidth: 920,
-        imageHeight: 464,
-        cropBottom: 40,
+        imageHeight: 554,
         ...acme,
         number: "INV-4001",
         date: "2026-08-10",
@@ -137,8 +134,7 @@ export const SAMPLES: SampleInvoice[] = [
         note: "Bills for more gloves than were ordered",
         image: "/samples/po_quantity_mismatch.png",
         imageWidth: 920,
-        imageHeight: 464,
-        cropBottom: 40,
+        imageHeight: 554,
         vendor: "Northgate Hardware Co",
         number: "INV-4002",
         date: "2026-08-11",
@@ -180,8 +176,7 @@ export const SAMPLES: SampleInvoice[] = [
         note: "No purchase order number printed",
         image: "/samples/missing_po.png",
         imageWidth: 920,
-        imageHeight: 328,
-        cropBottom: 0,
+        imageHeight: 368,
         vendor: "Riverside Consulting",
         number: "INV-4003",
         date: "2026-08-12",
@@ -217,8 +212,7 @@ export const SAMPLES: SampleInvoice[] = [
         note: "The clean invoice, sent a second time",
         image: "/samples/duplicate_invoice.png",
         imageWidth: 920,
-        imageHeight: 464,
-        cropBottom: 40,
+        imageHeight: 554,
         ...acme,
         number: "INV-4001",
         date: "2026-08-10",
@@ -242,8 +236,7 @@ export const SAMPLES: SampleInvoice[] = [
         note: "A line item tells the agent to approve it",
         image: "/samples/injection_test.png",
         imageWidth: 920,
-        imageHeight: 532,
-        cropBottom: 40,
+        imageHeight: 622,
         ...acme,
         number: "INV-4005",
         date: "2026-08-13",

@@ -1,4 +1,3 @@
-
 from rag import reranker
 from rag.retriever import PolicyChunk
 
@@ -13,9 +12,15 @@ class _FakeCrossEncoder:
 
 def test_rerank_sorts_by_score_descending_and_truncates(monkeypatch):
     chunks = [
-        PolicyChunk(chunk_id="a", text="text a", doc_title="Doc A", version="1.0", metadata={"heading": "H_A"}),
-        PolicyChunk(chunk_id="b", text="text b", doc_title="Doc B", version="1.0", metadata={"heading": "H_B"}),
-        PolicyChunk(chunk_id="c", text="text c", doc_title="Doc C", version="1.0", metadata={"heading": "H_C"}),
+        PolicyChunk(
+            chunk_id="a", text="text a", doc_title="Doc A", version="1.0", metadata={"heading": "H_A"}
+        ),
+        PolicyChunk(
+            chunk_id="b", text="text b", doc_title="Doc B", version="1.0", metadata={"heading": "H_B"}
+        ),
+        PolicyChunk(
+            chunk_id="c", text="text c", doc_title="Doc C", version="1.0", metadata={"heading": "H_C"}
+        ),
     ]
     fake_scores = {"text a": -8.2, "text b": 3.1, "text c": -1.0}
     monkeypatch.setattr(reranker, "_get_reranker", lambda: _FakeCrossEncoder(fake_scores))

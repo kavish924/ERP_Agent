@@ -10,18 +10,23 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # CPU-only torch first: the default wheel bundles CUDA and is several GB larger.
-RUN pip install torch --index-url https://download.pytorch.org/whl/cpu
+RUN pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
 
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 
+# Download the embedding and reranker models before copying the code, so this ~1.4 GB
+# layer is cached and a code change doesn't download them again. Keep these IDs in step
+# with EMBEDDING_MODEL_ID / RERANKER_MODEL_ID defaults in rag/.
+RUN python -c "from sentence_transformers import CrossEncoder, SentenceTransformer; \
+SentenceTransformer('BAAI/bge-base-en-v1.5'); CrossEncoder('BAAI/bge-reranker-base')"
+
 COPY . .
 
-# Build the policy index and download the embedding + reranker models into the image.
-# Cloud Run has no persistent disk, so doing this at build time avoids a slow first
-# request on every new instance.
-RUN python build_index.py \
- && python -c "from rag.reranker import _get_reranker; _get_reranker()"
+# Build the policy index into the image. Cloud Run has no persistent disk, so doing
+# this at build time avoids a slow first request on every new instance. The API also
+# loads the models at startup (api_server.lifespan), before taking requests.
+RUN python build_index.py
 
 # Secrets (GOOGLE_API_KEY, REVIEWER_KEYS) and ALLOWED_ORIGINS are set on the Cloud Run
 # service, never baked into the image. Cloud Run provides $PORT.

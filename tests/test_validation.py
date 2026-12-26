@@ -40,7 +40,8 @@ def test_missing_vendor_fails():
 def test_line_total_not_matching_qty_times_price_fails():
     invoice = _sample_invoice(
         line_items=[InvoiceLine(description="Widget", quantity=10, unit_price=10.0, line_total=120.0)],
-        subtotal=120.0, grand_total=130.0,
+        subtotal=120.0,
+        grand_total=130.0,
     )
     result = run_all_validators(invoice)
     assert not result.is_valid
@@ -73,14 +74,18 @@ def test_extractor_keeps_printed_totals(monkeypatch, tmp_path):
 
     image = tmp_path / "inv.png"
     image.write_bytes(b"fake")
-    raw = ('{"vendor_name": "V", "invoice_number": "1", "subtotal": 90, "tax_total": 5, '
-           '"grand_total": 120, "line_items": [{"description": "W", "quantity": 10, '
-           '"unit_price": 10, "line_total": 100}]}')
+    raw = (
+        '{"vendor_name": "V", "invoice_number": "1", "subtotal": 90, "tax_total": 5, '
+        '"grand_total": 120, "line_items": [{"description": "W", "quantity": 10, '
+        '"unit_price": 10, "line_total": 100}]}'
+    )
 
     class _Client:
         models = None
+
         def __init__(self):
             self.models = self
+
         def generate_content(self, model, contents):
             return type("R", (), {"text": raw})()
 

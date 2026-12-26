@@ -1,7 +1,11 @@
+import asyncio
+import logging
 import os
 import secrets
 import shutil
+import time
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -18,7 +22,39 @@ from agents.adk_agent import root_agent
 from rag.policy_qa import answer_policy_question
 from review.review_queue import ReviewError, approve_task, get_pending_tasks, reject_task
 
-app = FastAPI(title="Invoice-to-ERP Agent API")
+log = logging.getLogger("uvicorn.error")
+
+
+def _warm_models() -> None:
+    """Load everything a policy question needs before the first request arrives: the
+    embedding model, the reranker, the Chroma collection and the in-memory BM25 index.
+    Lazily, the first question after every restart paid several seconds for this."""
+    from rag.reranker import _get_reranker
+    from rag.retriever import _ensure_bm25_index, _get_collection, _get_embedder
+
+    started = time.perf_counter()
+    _get_embedder()
+    _get_reranker()
+    _get_collection()
+    _ensure_bm25_index()
+    log.info("Policy search models loaded in %.1fs", time.perf_counter() - started)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # WARM_MODELS=0 skips this, e.g. for quick local restarts while working on other code.
+    if os.environ.get("WARM_MODELS", "1") != "0":
+        try:
+            # In a worker thread so the event loop isn't blocked while weights load.
+            await asyncio.to_thread(_warm_models)
+        except Exception:
+            # Don't refuse to start: everything still loads lazily on first use.
+            log.exception("Couldn't preload the policy search models; they'll load on first use")
+    yield
+
+
+app = FastAPI(title="Invoice-to-ERP Agent API", lifespan=lifespan)
+
 
 def _allowed_origins() -> list[str]:
     """ALLOWED_ORIGINS in .env: comma-separated frontend URLs, e.g. your Vercel domain.
@@ -46,7 +82,7 @@ runner = Runner(agent=root_agent, app_name=APP_NAME, session_service=session_ser
 
 async def _run_agent(prompt: str) -> dict:
     user_id = "web-user"
-    session_id = str(uuid.uuid4())  
+    session_id = str(uuid.uuid4())
     await session_service.create_session(app_name=APP_NAME, user_id=user_id, session_id=session_id)
 
     message = types.Content(role="user", parts=[types.Part(text=prompt)])
@@ -57,22 +93,35 @@ async def _run_agent(prompt: str) -> dict:
     async for event in runner.run_async(user_id=user_id, session_id=session_id, new_message=message):
         if event.content and event.content.parts:
             for part in event.content.parts:
-                if getattr(part, "text", None):
+                if part.text:
                     final_text = part.text
-                if getattr(part, "function_call", None):
-                    trace.append({
-                        "type": "tool_call",
-                        "name": part.function_call.name,
-                        "args": dict(part.function_call.args),
-                    })
-                if getattr(part, "function_response", None):
-                    trace.append({
-                        "type": "tool_result",
-                        "name": part.function_response.name,
-                        "result": part.function_response.response,
-                    })
+                if call := part.function_call:
+                    trace.append(
+                        {
+                            "type": "tool_call",
+                            "name": call.name,
+                            "args": dict(call.args or {}),
+                        }
+                    )
+                if response := part.function_response:
+                    trace.append(
+                        {
+                            "type": "tool_result",
+                            "name": response.name,
+                            "result": response.response,
+                        }
+                    )
 
     return {"summary": final_text, "trace": trace}
+
+
+RATE_LIMIT_DETAIL = "Gemini's rate limit was reached. Wait a minute and try again."
+
+
+def _is_rate_limit(exc: BaseException) -> bool:
+    """Gemini quota errors come wrapped differently by ADK and google-genai; match on the status."""
+    text = f"{type(exc).__name__} {exc}"
+    return "RESOURCE_EXHAUSTED" in text or "ResourceExhausted" in text or " 429" in text
 
 
 ALLOWED_UPLOAD_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
@@ -84,7 +133,9 @@ def _safe_upload_path(client_filename: str | None) -> Path:
     an allowed image type; the name itself is a fresh UUID, so uploads can't collide."""
     suffix = Path(client_filename or "").suffix.lower()
     if suffix not in ALLOWED_UPLOAD_SUFFIXES:
-        raise HTTPException(400, f"Unsupported file type '{suffix or 'none'}'. Upload a PNG, JPEG or WebP image.")
+        raise HTTPException(
+            400, f"Unsupported file type '{suffix or 'none'}'. Upload a PNG, JPEG or WebP image."
+        )
     return UPLOAD_DIR / f"{uuid.uuid4().hex}{suffix}"
 
 
@@ -94,8 +145,12 @@ async def process_invoice(file: UploadFile = File(...)):
     with open(dest_path, "wb") as f:
         shutil.copyfileobj(file.file, f)
 
-    result = await _run_agent(f"Process the invoice at {dest_path.as_posix()}")
-    return result
+    try:
+        return await _run_agent(f"Process the invoice at {dest_path.as_posix()}")
+    except Exception as exc:
+        if _is_rate_limit(exc):
+            raise HTTPException(429, RATE_LIMIT_DETAIL) from exc
+        raise
 
 
 class PolicyQuestion(BaseModel):
@@ -104,7 +159,12 @@ class PolicyQuestion(BaseModel):
 
 @app.post("/api/ask-policy")
 def ask_policy(payload: PolicyQuestion):
-    result = answer_policy_question(payload.question)
+    try:
+        result = answer_policy_question(payload.question)
+    except Exception as exc:
+        if _is_rate_limit(exc):
+            raise HTTPException(429, RATE_LIMIT_DETAIL) from exc
+        raise
     return {"answer": result.answer, "citations": result.citations}
 
 
@@ -144,7 +204,7 @@ def approve(payload: ReviewAction, reviewer: str = Depends(require_reviewer)):
     try:
         return approve_task(payload.task_id, reviewer)
     except ReviewError as e:
-        raise HTTPException(e.status, str(e))
+        raise HTTPException(e.status, str(e)) from e
 
 
 @app.post("/api/review-queue/reject")
@@ -152,7 +212,7 @@ def reject(payload: ReviewAction, reviewer: str = Depends(require_reviewer)):
     try:
         return reject_task(payload.task_id, reviewer)
     except ReviewError as e:
-        raise HTTPException(e.status, str(e))
+        raise HTTPException(e.status, str(e)) from e
 
 
 @app.get("/api/health")

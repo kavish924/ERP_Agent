@@ -1,18 +1,14 @@
 import pytest
 
 from agents import adk_tools
-from erp import mock_erp
-from review import review_queue
-from risk import duplicate_check
+from storage import db
 
 
 @pytest.fixture(autouse=True)
 def isolated_data(tmp_path, monkeypatch):
-    """Every test gets empty, temporary data files, so tests never read or write the
-    real ledger, review queue or ERP store under data/."""
-    monkeypatch.setattr(duplicate_check, "PROCESSED_INVOICES_PATH", tmp_path / "processed.json")
-    monkeypatch.setattr(review_queue, "REVIEW_TASKS_PATH", tmp_path / "review_tasks.json")
-    monkeypatch.setattr(mock_erp, "POSTED_INVOICES_PATH", tmp_path / "erp_posted.json")
+    """Every test gets an empty, temporary database, so tests never read or write the
+    real ledger, review queue or ERP store in data/app.db."""
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "app.db")
 
     uploads = tmp_path / "uploads"
     uploads.mkdir()

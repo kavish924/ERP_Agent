@@ -42,14 +42,16 @@ def score_rag(top_k: int = 5) -> dict:
         answer_hit = expected_substring.lower() in cited.answer.lower() if expected_substring else True
         answer_contains_hits += int(answer_hit)
 
-        per_example.append({
-            "question": question,
-            "recall_hit": recall_hit,
-            "citation_hit": citation_hit,
-            "answer_contains_hit": answer_hit,
-            "answer": cited.answer,
-            "citations": list(cited_docs),
-        })
+        per_example.append(
+            {
+                "question": question,
+                "recall_hit": recall_hit,
+                "citation_hit": citation_hit,
+                "answer_contains_hit": answer_hit,
+                "answer": cited.answer,
+                "citations": list(cited_docs),
+            }
+        )
 
     n = len(golden)
     return {
@@ -63,4 +65,5 @@ def score_rag(top_k: int = 5) -> dict:
 
 if __name__ == "__main__":
     import pprint
+
     pprint.pprint(score_rag())

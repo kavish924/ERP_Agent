@@ -226,18 +226,13 @@ export function ProcessDesk({ mode, onRouted }: { mode: Mode; onRouted: () => vo
                         // eslint-disable-next-line @next/next/no-img-element -- local object URL preview
                         <img src={preview} alt={`Uploaded invoice ${file?.name ?? ""}`} />
                     ) : sample ? (
-                        <div
-                            className="doc-crop"
-                            style={{ aspectRatio: `${sample.imageWidth} / ${sample.imageHeight - sample.cropBottom}` }}
-                        >
-                            <Image
-                                src={sample.image}
-                                width={sample.imageWidth}
-                                height={sample.imageHeight}
-                                alt={`Sample invoice ${sample.number} from ${sample.vendor}`}
-                                priority
-                            />
-                        </div>
+                        <Image
+                            src={sample.image}
+                            width={sample.imageWidth}
+                            height={sample.imageHeight}
+                            alt={`Sample invoice ${sample.number} from ${sample.vendor}`}
+                            priority
+                        />
                     ) : null}
                 </figure>
             </section>

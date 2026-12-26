@@ -33,3 +33,6 @@ invoice-agent-ui/tsconfig.tsbuildinfo
 .impeccable/mocks/
 .impeccable/review/
 .impeccable/build/
+data/app.db
+data/app.db-wal
+data/app.db-shm

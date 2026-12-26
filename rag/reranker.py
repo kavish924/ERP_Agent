@@ -1,7 +1,7 @@
-from sentence_transformers import CrossEncoder
-
 import os
+
 from dotenv import load_dotenv
+from sentence_transformers import CrossEncoder
 
 load_dotenv()
 from .retriever import PolicyChunk
@@ -24,7 +24,7 @@ def rerank(query: str, chunks: list[PolicyChunk], top_k: int = 3) -> list[Policy
     pairs = [(query, chunk.text) for chunk in chunks]
     scores = reranker.predict(pairs)
 
-    scored_chunks = list(zip(chunks, scores))
+    scored_chunks = list(zip(chunks, scores, strict=True))
     scored_chunks.sort(key=lambda pair: pair[1], reverse=True)
 
     reranked = []

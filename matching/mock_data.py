@@ -2,6 +2,7 @@
 Mock purchase order / goods receipt data source, standing in for a real ERP read API.
 Swap this module out for a real Odoo/ERP adapter without touching the matching logic below.
 """
+
 from pydantic import BaseModel
 
 

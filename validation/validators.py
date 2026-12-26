@@ -58,7 +58,9 @@ def validate_arithmetic(invoice: ExtractedInvoice, result: ValidationResult, tol
         )
 
 
-def validate_confidence(invoice: ExtractedInvoice, result: ValidationResult, min_confidence: float = 0.6) -> None:
+def validate_confidence(
+    invoice: ExtractedInvoice, result: ValidationResult, min_confidence: float = 0.6
+) -> None:
     low_confidence_fields = [
         field for field, conf in invoice.field_confidences.items() if conf < min_confidence
     ]

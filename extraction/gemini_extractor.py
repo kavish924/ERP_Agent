@@ -1,5 +1,3 @@
-
-
 import json
 import os
 
@@ -85,12 +83,14 @@ def extract_invoice(image_path: str) -> ExtractedInvoice:
     line_items = []
     for item in parsed.get("line_items", []) or []:
         try:
-            line_items.append(InvoiceLine(
-                description=str(item.get("description", "")),
-                quantity=float(item.get("quantity", 1)),
-                unit_price=float(item.get("unit_price", 0)),
-                line_total=float(item.get("line_total", 0)),
-            ))
+            line_items.append(
+                InvoiceLine(
+                    description=str(item.get("description", "")),
+                    quantity=float(item.get("quantity", 1)),
+                    unit_price=float(item.get("unit_price", 0)),
+                    line_total=float(item.get("line_total", 0)),
+                )
+            )
         except (TypeError, ValueError):
             continue
 

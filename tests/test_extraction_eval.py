@@ -1,5 +1,4 @@
 """Offline tests of the extraction scorer, using a fake extractor instead of Gemini."""
-import json
 
 import pytest
 
@@ -27,10 +26,12 @@ def test_perfect_extraction_scores_100(golden):
 def test_wrong_fields_and_extra_lines_lower_the_score(golden):
     def sloppy(path):
         expected = golden[path]
-        lines = expected["line_items"] + [{"description": "Hallucinated", "quantity": 1,
-                                           "unit_price": 1, "line_total": 1}]
-        return _from_expected(expected, vendor_name="Wrong Vendor", grand_total=expected["grand_total"] + 5,
-                              line_items=lines)
+        lines = expected["line_items"] + [
+            {"description": "Hallucinated", "quantity": 1, "unit_price": 1, "line_total": 1}
+        ]
+        return _from_expected(
+            expected, vendor_name="Wrong Vendor", grand_total=expected["grand_total"] + 5, line_items=lines
+        )
 
     card = extraction_eval.score_extraction(sloppy, delay_seconds=0)
     assert card["field_accuracy"]["vendor_name"] == 0.0
@@ -57,8 +58,15 @@ def test_failed_extraction_counts_as_missed(golden):
 
 
 def test_amounts_within_one_cent_match_and_text_ignores_case():
-    expected = {"vendor_name": "Acme", "invoice_number": "INV-1", "invoice_date": "2026-01-01",
-                "subtotal": 10.0, "tax_total": 1.0, "grand_total": 11.0, "line_items": []}
+    expected = {
+        "vendor_name": "Acme",
+        "invoice_number": "INV-1",
+        "invoice_date": "2026-01-01",
+        "subtotal": 10.0,
+        "tax_total": 1.0,
+        "grand_total": 11.0,
+        "line_items": [],
+    }
     actual = {**expected, "vendor_name": " ACME ", "grand_total": 11.005}
     fields = extraction_eval.score_example(actual, expected)["fields"]
     assert all(fields.values())

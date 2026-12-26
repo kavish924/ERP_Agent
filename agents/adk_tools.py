@@ -2,14 +2,14 @@ import re
 from collections import OrderedDict
 from pathlib import Path
 
+from erp.erp_gateway import post_invoice_to_erp, posting_guard
 from extraction.gemini_extractor import extract_invoice
 from extraction.utils import hash_file
-from validation.validators import run_all_validators
 from matching.po_grn_matcher import match_invoice
-from risk.duplicate_check import check_duplicate, record_processed
-from review.review_queue import create_review_task
-from erp.erp_gateway import POSTING_LOCK, post_invoice_to_erp
 from rag.policy_qa import answer_policy_question
+from review.review_queue import create_review_task
+from risk.duplicate_check import check_duplicate, record_processed
+from validation.validators import run_all_validators
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -111,7 +111,11 @@ def _assess(invoice) -> dict:
 
     if is_duplicate or injection_flags:
         risk_level = "high"
-    elif not match_result.matched or not validation_result.is_valid or invoice.grand_total >= AUTO_PROCESS_LIMIT:
+    elif (
+        not match_result.matched
+        or not validation_result.is_valid
+        or invoice.grand_total >= AUTO_PROCESS_LIMIT
+    ):
         risk_level = "medium"
     else:
         risk_level = "low"
@@ -157,15 +161,23 @@ def create_human_review_task(image_path: str, reason: str) -> dict:
 def tool_post_to_erp(image_path: str) -> dict:
     invoice = _extract(image_path)
 
-    # Re-check, post and record as one step, so two simultaneous requests for the same
-    # invoice can't both pass the duplicate check before either has been recorded.
-    with POSTING_LOCK:
-        assessment = _assess(invoice)
-        if not assessment["can_auto_process"]:
-            raise PermissionError(
-                f"Refused: invoice does not meet auto-process criteria on independent re-check. "
-                f"risk_level={assessment['risk_level']}, flags={assessment['risk_flags']}"
-            )
+    # The full independent re-check runs before taking the guard: it doesn't depend on
+    # what other requests are doing, and the guard is the database-wide write lock, which
+    # every approval, rejection and new review task would otherwise wait behind.
+    assessment = _assess(invoice)
+    if not assessment["can_auto_process"]:
+        raise PermissionError(
+            f"Refused: invoice does not meet auto-process criteria on independent re-check. "
+            f"risk_level={assessment['risk_level']}, flags={assessment['risk_flags']}"
+        )
+
+    # Only the duplicate check can change under us. Repeat it, post and record as one
+    # step, so two simultaneous requests for the same invoice can't both pass it before
+    # either has been recorded. The guard is a database write transaction, so this holds
+    # across server processes too.
+    with posting_guard():
+        if check_duplicate(invoice):
+            raise PermissionError("Refused: invoice was posted by another request while it was being checked")
 
         result = post_invoice_to_erp(invoice, authorized=True)
         record_processed(invoice)
