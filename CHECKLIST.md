@@ -67,13 +67,13 @@ Done 2026-12-07: agent 5/5, 0 harmful ERP writes; results in `evaluation/results
 
 ## Phase 4 — Observability (1–2 days)
 
-`observability/tracing.py` defines `log_event` and correlation IDs, but nothing outside it calls them.
+Done: traces, structured logs, the `decisions` and `audit_events` tables, `GET /api/metrics` and trace screenshots (README, Observability). Verifying it found that extraction dropped the injected sentence from `injection_test.png`; extraction now keeps line text verbatim, captures any other text in `other_text`, and the scan covers both.
 
-- [ ] Wire `new_correlation_id()` / `log_event()` through `api_server`, every tool in `adk_tools.py`, the review queue and the ERP gateway
-- [ ] Add OpenTelemetry (or Langfuse) spans: one trace per invoice, one span per tool call, with tokens, latency, model ID and decision
-- [ ] Record every **refusal** (path, injection, limit, duplicate) as a structured event with reason
-- [ ] Add a screenshot of a full trace (clean invoice and injection invoice) to the README
-- [ ] Expose a `/metrics` or summary endpoint: auto-posted vs. escalated vs. refused counts
+- [x] Wire `new_correlation_id()` / `log_event()` through `api_server`, every tool in `adk_tools.py`, the review queue and the ERP gateway
+- [x] Add OpenTelemetry (or Langfuse) spans: one trace per invoice, one span per tool call, with tokens, latency, model ID and decision
+- [x] Record every **refusal** (path, injection, limit, duplicate) as a structured event with reason
+- [x] Add a screenshot of a full trace (clean invoice and injection invoice) to the README
+- [x] Expose a `/metrics` or summary endpoint: auto-posted vs. escalated vs. refused counts
 
 **Exit gate:** any invoice run can be explained end to end from its trace.
 

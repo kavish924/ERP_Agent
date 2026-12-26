@@ -122,7 +122,15 @@ export function ProcessDesk({ mode, onRouted }: { mode: Mode; onRouted: () => vo
     function finish(runId: number, result: ProcessResult, seconds: number | null) {
         stopRun.current = null;
         const slip = buildSlip(result);
-        setState({ kind: "done", slip, seconds, summary: result.summary, runId });
+        setState({
+            kind: "done",
+            slip,
+            seconds,
+            summary: result.summary,
+            runId,
+            stats: result.stats,
+            traceId: result.trace_id,
+        });
         if (slip.destination.kind === "review") onRouted();
         if (window.matchMedia("(max-width: 860px)").matches) {
             requestAnimationFrame(() => document.getElementById("slip-title")?.scrollIntoView({ block: "start" }));

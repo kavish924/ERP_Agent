@@ -23,6 +23,9 @@ class ExtractedInvoice(BaseModel):
     tax_total: float
     grand_total: float
     line_items: list[InvoiceLine] = Field(default_factory=list)
+    # Every other piece of text printed on the invoice (notes, terms, footers, stamps),
+    # verbatim. Never used for posting; it's there so the injection scan sees all of it.
+    other_text: str | None = None
 
     extraction_model: str
     field_confidences: dict[str, float] = Field(default_factory=dict)

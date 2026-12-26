@@ -8,6 +8,7 @@ import json
 import uuid
 from datetime import UTC, datetime
 
+from observability.tracing import log_event, queue_event, record_refusal
 from storage import db
 
 _PUBLIC_COLUMNS = ("task_id", "vendor_name", "invoice_number", "po_number", "grand_total", "reason", "status")
@@ -74,8 +75,10 @@ def update_task_status(task_id: str, status: str) -> bool:
 def _load_pending(conn, task_id: str):
     row = conn.execute("SELECT * FROM review_tasks WHERE task_id = ?", (task_id,)).fetchone()
     if row is None:
+        record_refusal("review", "task_not_found", task_id=task_id)
         raise ReviewError(404, "Task not found")
     if row["status"] != "pending":
+        record_refusal("review", "already_decided", task_id=task_id, status=row["status"])
         raise ReviewError(409, f"Task already {row['status']}")
     return row
 
@@ -116,6 +119,8 @@ def approve_task(task_id: str, reviewer: str) -> dict:
             erp_result = post_invoice_to_erp(invoice, authorized=True)
             record_processed(invoice)
             _decide(conn, task_id, "approved", reviewer, erp_id=erp_result["erp_id"])
+    log_event("review", "approved", task_id=task_id, reviewer=reviewer, erp_id=erp_result["erp_id"])
+    queue_event("review", "approved", task_id=task_id, reviewer=reviewer, erp_id=erp_result["erp_id"])
     return {
         "status": "approved",
         "erp_id": erp_result["erp_id"],
@@ -127,4 +132,6 @@ def reject_task(task_id: str, reviewer: str) -> dict:
     with db.transaction() as conn:
         _load_pending(conn, task_id)
         _decide(conn, task_id, "rejected", reviewer)
+    log_event("review", "rejected", task_id=task_id, reviewer=reviewer)
+    queue_event("review", "rejected", task_id=task_id, reviewer=reviewer)
     return {"status": "rejected"}

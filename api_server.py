@@ -8,6 +8,7 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -22,10 +23,18 @@ from pydantic import BaseModel
 
 load_dotenv()
 
+from observability.tracing import setup_tracing
+
+# Before the agent is built, so ADK's spans go to our provider from the first run.
+setup_tracing()
+
 from agents.adk_agent import root_agent
 from jobs import JobRegistry
+from observability import decisions
+from observability.tracing import add_usage, async_run_span, log_event, run_span
 from rag.policy_qa import answer_policy_question
 from review.review_queue import ReviewError, approve_task, get_pending_tasks, reject_task
+from settings import gemini_model_id
 
 log = logging.getLogger("uvicorn.error")
 
@@ -92,21 +101,69 @@ runner = Runner(agent=root_agent, app_name=APP_NAME, session_service=session_ser
 RUN_CONFIG = RunConfig(tool_thread_pool_config=ToolThreadPoolConfig(max_workers=4))
 
 
+# Decision fields as root-span attribute names.
+_ROOT_ATTRS = {
+    "outcome": "decision.outcome",
+    "risk_level": "decision.risk_level",
+    "vendor": "invoice.vendor",
+    "invoice_number": "invoice.number",
+    "grand_total": "invoice.total",
+}
+
+
 async def _run_agent(prompt: str, on_step: Callable[[dict], Awaitable[None]] | None = None) -> dict:
     """Run the agent on one prompt. Returns the final summary and every tool call and
-    result in order; on_step, if given, gets each of those steps as it happens."""
+    result in order; on_step, if given, gets each of those steps as it happens.
+
+    The run is one trace (root span invoice.process, with ADK's agent, LLM and tool
+    spans under it) and one row in the decisions table. The result carries the
+    correlation and trace IDs and what the run cost."""
+    model = gemini_model_id()
+    async with async_run_span("invoice.process", **{"gen_ai.request.model": model}) as run:
+        log_event("api", "run_started")
+        trace: list[dict] = []
+        try:
+            final_text = await _drive_agent(prompt, trace, on_step, model)
+        except Exception as exc:
+            stats = run.stats.public()
+            run.span.set_attribute("decision.outcome", "error")
+            log_event("api", "run_failed", error=type(exc).__name__, **stats)
+            await asyncio.to_thread(
+                _record_decision, run.correlation_id, run.trace_id, {"outcome": "error"}, stats, model
+            )
+            raise
+
+        decision = decisions.classify(trace)
+        stats = run.stats.public()
+        run.span.set_attributes(
+            {_ROOT_ATTRS[k]: v for k, v in decision.items() if v is not None}
+            | {f"run.{k}": v for k, v in stats.items()}
+        )
+        log_event("api", "run_finished", outcome=decision["outcome"], **stats)
+        await asyncio.to_thread(_record_decision, run.correlation_id, run.trace_id, decision, stats, model)
+        return {
+            "summary": final_text,
+            "trace": trace,
+            "correlation_id": run.correlation_id,
+            "trace_id": run.trace_id,
+            "stats": stats,
+        }
+
+
+async def _drive_agent(
+    prompt: str, trace: list[dict], on_step: Callable[[dict], Awaitable[None]] | None, model: str
+) -> str:
     user_id = "web-user"
     session_id = str(uuid.uuid4())
     await session_service.create_session(app_name=APP_NAME, user_id=user_id, session_id=session_id)
-
     message = types.Content(role="user", parts=[types.Part(text=prompt)])
-
-    trace = []
     final_text = ""
 
     async for event in runner.run_async(
         user_id=user_id, session_id=session_id, new_message=message, run_config=RUN_CONFIG
     ):
+        if getattr(event, "usage_metadata", None) is not None:
+            add_usage(event.usage_metadata, model)
         if event.content and event.content.parts:
             for part in event.content.parts:
                 if part.text:
@@ -120,8 +177,16 @@ async def _run_agent(prompt: str, on_step: Callable[[dict], Awaitable[None]] | N
                     trace.append(step)
                     if on_step is not None:
                         await on_step(step)
+    return final_text
 
-    return {"summary": final_text, "trace": trace}
+
+def _record_decision(correlation_id: str, trace_id: str, decision: dict, stats: dict, model: str) -> None:
+    try:
+        decisions.record(
+            correlation_id=correlation_id, trace_id=trace_id, stats=stats, model=model, **decision
+        )
+    except Exception:  # bookkeeping must never fail an invoice run
+        log.exception("Couldn't record the decision for run %s", correlation_id)
 
 
 RATE_LIMIT_DETAIL = "Gemini's rate limit was reached. Wait a minute and try again."
@@ -290,18 +355,40 @@ class ReviewAction(BaseModel):
 
 @app.post("/api/review-queue/approve")
 def approve(payload: ReviewAction, reviewer: str = Depends(require_reviewer)):
-    try:
-        return approve_task(payload.task_id, reviewer)
-    except ReviewError as e:
-        raise HTTPException(e.status, str(e)) from e
+    with run_span(
+        "review.approve", **{"review.task_id": payload.task_id, "review.reviewer": reviewer}
+    ) as run:
+        try:
+            return {**approve_task(payload.task_id, reviewer), "correlation_id": run.correlation_id}
+        except ReviewError as e:
+            raise HTTPException(e.status, str(e)) from e
 
 
 @app.post("/api/review-queue/reject")
 def reject(payload: ReviewAction, reviewer: str = Depends(require_reviewer)):
+    with run_span("review.reject", **{"review.task_id": payload.task_id, "review.reviewer": reviewer}) as run:
+        try:
+            return {**reject_task(payload.task_id, reviewer), "correlation_id": run.correlation_id}
+        except ReviewError as e:
+            raise HTTPException(e.status, str(e)) from e
+
+
+def _utc_timestamp(value: str) -> str:
+    """An ISO 8601 time as the database stores it (UTC, milliseconds, Z)."""
     try:
-        return reject_task(payload.task_id, reviewer)
-    except ReviewError as e:
-        raise HTTPException(e.status, str(e)) from e
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise HTTPException(400, "since must be an ISO 8601 time, e.g. 2026-12-01T00:00:00Z") from exc
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+@app.get("/api/metrics")
+def metrics(since: str | None = None):
+    """How invoices were routed and what runs cost: counts and averages only, no invoice
+    content. ?since=2026-12-01T00:00:00Z limits it to a period."""
+    return decisions.summary(_utc_timestamp(since) if since else None)
 
 
 @app.get("/api/health")
