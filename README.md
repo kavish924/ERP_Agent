@@ -34,11 +34,10 @@ To try it without a backend or an API key, run the [frontend](#frontend): it ope
 The model chooses what to check and explains what it found. It can't approve anything. Text on an invoice can steer a model, so everything the model touches is treated as untrusted, and nothing posts except through the coded gates.
 
 ```mermaid
-%%{init: {"flowchart": {"wrappingWidth": 320, "nodeSpacing": 40, "rankSpacing": 42, "subGraphTitleMargin": {"top": 4, "bottom": 10}}}}%%
+%%{init: {"flowchart": {"wrappingWidth": 320, "nodeSpacing": 36, "rankSpacing": 26, "subGraphTitleMargin": {"top": 4, "bottom": 10}}}}%%
 flowchart TB
     subgraph U["UNTRUSTED · can be wrong, or steered by text on the invoice"]
-        img["Invoice image"] --> ext["Gemini reads it<br/>fields and printed notes"]
-        ext -->|"data, not instructions"| agent["<b>Agent</b> (Gemini, Google ADK)<br/>chooses checks and lookups, explains<br/>step, token and time budgets"]
+        ext["<b>Invoice image</b>, read by Gemini<br/>its text is data, not instructions"] --> agent["<b>Agent</b> (Gemini, Google ADK)<br/>chooses checks and lookups, explains<br/>step, token and time budgets"]
     end
 
     look["Read-only lookups<br/>PO · receipt · vendor history · policy"]
@@ -72,7 +71,7 @@ flowchart TB
     classDef gates fill:#d9f2e3,stroke:#1a7f4b,color:#06301b
     classDef human fill:#dfe9fb,stroke:#2f5fb3,color:#0b1f42
     classDef plain fill:#f1f1ef,stroke:#77756f,color:#22211f
-    class img,ext,agent untrusted
+    class ext,agent untrusted
     class assess,post,sign,gate gates
     class queue,person human
     class look,erp plain
