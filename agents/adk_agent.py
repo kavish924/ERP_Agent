@@ -58,4 +58,5 @@ root_agent = Agent(
     ],
     before_tool_callback=budget.before_tool,
     before_model_callback=budget.before_model,
+    on_tool_error_callback=budget.on_tool_error,
 )

@@ -1,4 +1,5 @@
-"""Step, token and time budgets for one agent run, enforced through ADK's callbacks.
+"""Step, token and time budgets for one agent run, and what happens when a tool refuses,
+through ADK's callbacks.
 
 Out of budget, the agent gets no more tool calls and no more model turns: the tool
 callback answers in place of the tool, and the model callback answers in place of the
@@ -44,6 +45,17 @@ def before_tool(tool: Any, args: dict[str, Any], tool_context: Any) -> dict[str,
     stats = current_stats()
     if stats is not None:
         stats.tool_calls += 1
+    return None
+
+
+def on_tool_error(
+    tool: Any, args: dict[str, Any], tool_context: Any, error: Exception
+) -> dict[str, Any] | None:
+    """A tool that says no is an answer, not a crash: hand the refusal back, so the agent
+    can send the invoice to a person. Without this ADK re-raises it and the run ends with
+    no review task. Anything else (a Gemini outage, a bug) still fails the run."""
+    if isinstance(error, PermissionError | FileNotFoundError):
+        return {"error": str(error)}
     return None
 
 

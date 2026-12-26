@@ -138,7 +138,7 @@ _ROOT_ATTRS = {
 }
 
 
-_PROMPT_PATH = re.compile(r"^Process the invoice at (?P<path>\S+)$")
+_PROMPT_PATH = re.compile(r"^Process the invoice at (?P<path>.+)$")
 
 
 def _image_path_from(prompt: str) -> str | None:
