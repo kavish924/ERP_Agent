@@ -119,7 +119,7 @@ call that a pipeline. Give the model real decisions while keeping code as the ga
 ## Phase 7 — Ship and show (1–2 days)
 
 - [ ] Deploy backend to Cloud Run and frontend to Vercel; put the **live link** at the top of the README
-- [ ] Stream the agent's tool calls to the UI (SSE) so the routing slip fills in live
+- [x] Stream the agent's tool calls to the UI (SSE) so the routing slip fills in live (`POST /api/jobs`, `GET /api/jobs/{id}/events`)
 - [ ] Record a 2–3 minute demo: clean auto-post, PO mismatch, duplicate, prompt injection blocked, reviewer approval
 - [ ] Add an architecture diagram (Mermaid) including trust boundaries
 - [ ] Rewrite the README top section: one-line pitch → results table → demo GIF → architecture

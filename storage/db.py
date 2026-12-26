@@ -25,6 +25,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from storage.money import to_cents
+
 DB_PATH = Path(os.environ.get("APP_DB_PATH") or Path(__file__).resolve().parent.parent / "data" / "app.db")
 
 # How long a writer waits for another process's transaction before giving up.
@@ -78,15 +80,18 @@ _init_lock = threading.Lock()
 def _connect() -> sqlite3.Connection:
     path = Path(DB_PATH)
     path.parent.mkdir(parents=True, exist_ok=True)
+    # A missing file means a new, empty database (first run, or someone deleted it while
+    # the server was running): it needs its tables even if this path was set up before.
+    fresh = not path.exists()
     # isolation_level=None: we issue BEGIN/COMMIT ourselves, so the transaction
     # boundaries are exactly the `with transaction()` blocks.
     conn = sqlite3.connect(path, timeout=BUSY_TIMEOUT_SECONDS, isolation_level=None)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     key = str(path)
-    if key not in _initialised:
+    if fresh or key not in _initialised:
         with _init_lock:
-            if key not in _initialised:
+            if fresh or key not in _initialised:
                 _create_schema(conn)
                 _import_legacy_json(conn, Path(os.environ.get("LEGACY_DATA_DIR") or path.parent))
                 _initialised.add(key)
@@ -160,7 +165,7 @@ def _import_legacy_json(conn: sqlite3.Connection, legacy_dir: Path) -> None:
                     (
                         r["vendor_name"],
                         r["invoice_number"],
-                        round(float(r["grand_total"]) * 100),
+                        to_cents(float(r["grand_total"])),
                         r.get("source_document_hash"),
                     ),
                 )
@@ -198,14 +203,22 @@ def transaction(write: bool = True) -> Iterator[sqlite3.Connection]:
     A write transaction takes the database's write lock up front (BEGIN IMMEDIATE), so
     it also serialises against other processes. A nested `transaction()` in the same
     thread joins the outer one instead of opening a second connection, which would
-    otherwise wait on the outer block's lock forever."""
+    otherwise wait on the outer block's lock forever.
+
+    A write can't join a read-only outer transaction: that one started with a plain
+    BEGIN, and upgrading it to a writer fails at once with "database is locked" whenever
+    another process wrote in between, instead of waiting out the busy timeout. Open the
+    outer block with write=True instead."""
     outer = getattr(_local, "conn", None)
     if outer is not None:
+        if write and not getattr(_local, "write", False):
+            raise RuntimeError("A write transaction can't be nested inside a read-only one")
         yield outer
         return
 
     conn = _connect()
     _local.conn = conn
+    _local.write = write
     try:
         conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
         try:
@@ -216,4 +229,5 @@ def transaction(write: bool = True) -> Iterator[sqlite3.Connection]:
         conn.execute("COMMIT")
     finally:
         _local.conn = None
+        _local.write = False
         conn.close()

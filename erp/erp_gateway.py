@@ -4,6 +4,7 @@ from contextlib import contextmanager
 
 from extraction.schema import ExtractedInvoice
 from storage import db
+from storage.money import format_cents, to_cents
 
 from . import mock_erp
 
@@ -28,7 +29,7 @@ def compute_idempotency_key(invoice: ExtractedInvoice) -> str:
     raw = (
         f"{invoice.vendor_name.strip().lower()}|"
         f"{invoice.invoice_number.strip().lower()}|"
-        f"{round(invoice.grand_total, 2):.2f}"
+        f"{format_cents(to_cents(invoice.grand_total))}"
     )
     return hashlib.sha256(raw.encode()).hexdigest()
 
