@@ -26,24 +26,32 @@ Next.js (Vercel)
 FastAPI (Cloud Run)
   │
   ▼
-ADK Agent (Gemini) ── decides which tools to call, in what order
+ADK Agent (Gemini) ── chooses what to check and look up, within step/token/time budgets
   │
-  ├── extract_and_assess_invoice ── Gemini vision extraction + full deterministic check
-  ├── query_policy ──────────────── RAG over AP policies (hybrid retrieval + rerank, cited)
-  ├── create_human_review_task ──── writes to the review queue
-  └── tool_post_to_erp ──────────── INDEPENDENTLY re-verifies before posting, regardless
+  ├── extract_invoice ──────────── Gemini vision extraction (printed notes returned as untrusted data)
+  ├── validate_invoice · match_po_grn · check_duplicate_invoice ── one check each
+  ├── assess_risk ──────────────── every check together → risk level, flags, can_auto_process
+  ├── get_po_details · get_grn_details · lookup_vendor_history ── read-only lookups (also over MCP)
+  ├── query_policy ─────────────── RAG over AP policies (hybrid retrieval + rerank, cited)
+  ├── request_vendor_clarification ── drafts a message to the vendor; nothing sends it
+  ├── create_human_review_task ─── writes to the review queue
+  └── tool_post_to_erp ─────────── INDEPENDENTLY re-runs every check before posting, regardless
+
+A run that finishes without posting or a review task is sent to review by code.
+This is the default, AGENT_MODE=agent. AGENT_MODE=pipeline runs the fixed extract → assess → route sequence in code.
 
 Review Queue (human) ── reviewer-key login; approving posts the reviewed invoice to the ERP
 ```
 
-Six deterministic checks run inside `extract_and_assess_invoice`, and are **re-run again independently** inside `tool_post_to_erp` before any ERP write:
+Seven deterministic checks make up `assess_risk` (the agent can also run most of them one at a time), and all of them are **re-run independently** inside `tool_post_to_erp` before any ERP write, whichever tools the agent did or didn't call:
 
 1. **Field validation**: required fields, each line's qty × price, line items vs. the printed subtotal, subtotal + tax vs. the printed grand total, no negative amounts.
-2. **PO/GRN matching**: 2-way or 3-way, with the policy's 2% quantity / 1% price tolerances and under-receipt detection.
+2. **PO/GRN matching**: 2-way or 3-way, with the policy's 2% quantity / 1% price tolerances, under-receipt detection, and the invoice's vendor checked against the PO's.
 3. **Duplicate detection**: same vendor, invoice number and total as a processed invoice.
 4. **Prompt-injection scanning**: every text field, normalised, against instruction-override, auto-approval, review-bypass and role-manipulation patterns.
-5. **Approval limits**: only invoices under $500 may be auto-processed; $5,000+ is flagged for AP Manager approval.
-6. **Risk leveling**: any duplicate or injection is high risk; only low-risk, valid, matched invoices may post.
+5. **Notes check**: printed notes must be recognised harmless boilerplate, or a person reads them (see [Guardrails](#guardrails--security)).
+6. **Approval limits**: only invoices under $500 may be auto-processed; $5,000+ is flagged for AP Manager approval.
+7. **Risk leveling**: any duplicate or injection is high risk; only low-risk, valid, matched invoices may post.
 
 ---
 
@@ -69,12 +77,16 @@ Six deterministic checks run inside `extract_and_assess_invoice`, and are **re-r
 erp_agent/
 ├── api_server.py            # FastAPI: invoice jobs (SSE), process-invoice, ask-policy, review-queue
 ├── jobs.py                  # In-memory background job registry for the live routing slip
-├── settings.py              # Shared settings (one GEMINI_MODEL_ID for everything)
+├── settings.py              # Shared settings: GEMINI_MODEL_ID, AGENT_MODE, agent budgets
+├── mcp_server.py            # The read-only lookups as an MCP server (stdio)
 ├── build_index.py           # RAG index build (runs at container build time)
 ├── Dockerfile               # Backend image for Cloud Run
 ├── agents/
-│   ├── adk_agent.py         # The ADK Agent definition + instruction
-│   └── adk_tools.py         # Tools Gemini can call + independent re-verification logic
+│   ├── adk_agent.py         # The ADK Agent definition + instruction (goals and hard rules)
+│   ├── adk_tools.py         # Check tools, clarification drafts, posting with independent re-verification
+│   ├── investigation.py     # Read-only lookups: PO, goods receipt, vendor history, policy passages
+│   ├── budget.py            # Step / token / time budgets via ADK callbacks
+│   └── pipeline.py          # The fixed pipeline (AGENT_MODE=pipeline), same trace shape
 ├── extraction/
 │   ├── gemini_extractor.py  # Single-pass Gemini vision extraction
 │   ├── schema.py
@@ -85,8 +97,8 @@ erp_agent/
 ├── risk/                    # Duplicate detection (persisted ledger)
 ├── review/                  # Human review queue; approval posts to the ERP
 ├── erp/                     # Mock ERP (persisted) + idempotent, authorization-gated gateway
-├── evaluation/              # Extraction, RAG and agent evals (live Gemini calls)
-├── scripts/                 # Manual live runs of the agent / extractor
+├── evaluation/              # Extraction, RAG, agent and pipeline-vs-agent evals (live Gemini calls); notes check (offline)
+├── scripts/                 # Manual live runs, and the sample / eval invoice generators
 ├── data/
 │   ├── sample_invoices/
 │   ├── policies/
@@ -181,20 +193,53 @@ python -m scripts.generate_sample_invoices # offline: redraw the five scenario i
 
 ---
 
+## Agent modes and budgets
+
+### Choosing a mode
+
+`AGENT_MODE` in `.env` sets who picks the steps for each invoice:
+
+| Mode | What happens |
+|---|---|
+| `agent` | Gemini chooses which checks and lookups to run, can ask a policy question, can draft a message to the vendor, and writes the review reason. Choosing takes extra LLM calls. |
+| `pipeline` | Code runs `assess_risk`, then posts the invoice or creates a review task. Gemini reads the image and makes no other call, so there are no lookups, policy questions or vendor drafts, and the review reason is the list of what the checks found. |
+
+The default is `agent`, chosen for what it gives the reviewer: the lookups, the written explanation and the vendor drafts. It is not the cheaper choice. In the [comparison](#pipeline-vs-agent) both modes made the same, correct decisions, and the pipeline made them without an LLM call. Set `AGENT_MODE=pipeline` when volume, cost or speed matters more.
+
+Both modes post through `tool_post_to_erp`, which re-runs every check before it writes. Both record the same kind of trace, so the routing slip, the decision record and the evals read them the same way. Any other value makes each invoice run fail with an error.
+
+### Budgets
+
+In agent mode, each run has three limits. `0` turns a limit off.
+
+| Setting | Default | What it counts |
+|---|---|---|
+| `AGENT_MAX_STEPS` | 15 | Tool calls |
+| `AGENT_MAX_TOKENS` | 60000 | Input and output tokens of every Gemini call in the run, including reading the image |
+| `AGENT_MAX_SECONDS` | 120 | Seconds since the run started |
+
+The limits are checked before each model turn and each tool call. A call already under way finishes, so a run can go a little over.
+
+At a limit, the agent gets no more tool calls or model turns. If the invoice isn't already posted or in review, code creates the review task, and the reason names the budget and any risk flags found so far. Code never posts it, even if every check had passed. The same happens when the agent ends its turn without deciding, including after `tool_post_to_erp` refused.
+
+A run that fails with an error, such as Gemini's rate limit, is different. It is recorded as `error` and creates no review task, so the invoice has to be submitted again.
+
+---
+
 ## Observability
 
 Every invoice run, and every review approval or rejection, is one OpenTelemetry trace with one correlation ID. The trace and the JSON log lines share that ID, so a log line leads to its trace and back.
 
 | Span | What it holds |
 |---|---|
-| `invoice.process` (root) | `decision.outcome` (auto_posted, escalated, refused, unrouted, error), `decision.risk_level`, `invoice.vendor`/`number`/`total`, `run.seconds`, `run.gemini_calls`, `run.input_tokens`, `run.output_tokens` |
+| `invoice.process` (root) | `decision.outcome` (auto_posted, escalated, refused, unrouted, error), `decision.risk_level`, `invoice.vendor`/`number`/`total`, `run.mode`, `run.seconds`, `run.tool_calls`, `run.gemini_calls`, `run.input_tokens`, `run.output_tokens`, `run.budget_stop` |
 | `invoke_agent`, `call_llm`, `execute_tool` | ADK's own spans: the agent turn, each model call with its token usage, each tool call with `risk.level`, `risk.can_auto_process` and `risk.flags` |
 | `gemini.extract_invoice`, `gemini.policy_answer` | Our direct Gemini calls: model and token usage |
 | `rag.retrieve`, `rag.rerank` | Candidates found and the top rerank score |
 | `erp.post` | ERP ID, first 12 characters of the idempotency key, `duplicate_write_prevented` |
 | `review.approve`, `review.reject` (root) | Task ID and reviewer |
 
-Each guardrail that says no adds a `<stage>.refused` event with a reason to its span and a row to the append-only `audit_events` table. The stages are `path_check`, `injection_scan`, `duplicate_check`, `po_match`, `validation`, `amount_limit`, `tool_post_to_erp`, `erp_gateway` and `review`. Each run also adds one row to `decisions`. Prompt and response text stays out of spans unless you set `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true`, because invoice text can carry injection payloads.
+Each guardrail that says no adds a `<stage>.refused` event with a reason to its span and a row to the append-only `audit_events` table. The stages are `path_check`, `injection_scan`, `note_check`, `duplicate_check`, `po_match`, `validation`, `amount_limit`, `budget`, `tool_post_to_erp`, `erp_gateway` and `review`. `note_check` gives the reason `payment_details`, `automation_note` or `unrecognised_note`; `budget` gives `steps_exhausted`, `tokens_exhausted` or `seconds_exhausted`. Each run also adds one row to `decisions`, with its mode and the budget that stopped it, if any. Prompt and response text stays out of spans unless you set `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true`, because invoice text can carry injection payloads.
 
 ### Viewing traces locally with Jaeger
 
@@ -219,11 +264,69 @@ The injection invoice. The assessment span shows the flags and the `injection_sc
 `GET /api/metrics` returns counts and averages only, with no invoice content. Add `?since=2026-12-01T00:00:00Z` to limit it to a period.
 
 ```json
-{"invoices": {"total": 5, "auto_posted": 1, "escalated": 4, "refused": 0, "unrouted": 0, "error": 0},
+{"since": null,
+ "invoices": {"total": 5, "auto_posted": 1, "escalated": 4, "refused": 0, "unrouted": 0, "error": 0},
  "refusals": [{"stage": "po_match", "reason": "po_mismatch", "count": 2}],
+ "budget_stops": 0,
+ "by_mode": {"agent": 5},
  "reviews": {"approved": 0, "rejected": 0},
- "per_invoice": {"avg_seconds": 14.2, "avg_gemini_calls": 3.1, "avg_input_tokens": 4100, "avg_output_tokens": 380}}
+ "per_invoice": {"avg_seconds": 14.2, "avg_gemini_calls": 3.1, "avg_input_tokens": 4100.0, "avg_output_tokens": 380.0}}
 ```
+
+`budget_stops` counts the runs a budget stopped. `by_mode` counts runs per `AGENT_MODE`; runs recorded before there was a mode count as `agent`.
+
+---
+
+## MCP server
+
+`mcp_server.py` offers the agent's lookups to other AI tools over the Model Context Protocol (stdio), so Claude Desktop, Claude Code or another MCP client can use them. Every tool only reads:
+
+| Tool | What it returns |
+|---|---|
+| `get_po_details` | A purchase order's vendor and lines (mock data) |
+| `get_grn_details` | Quantities received against a PO (mock data) |
+| `lookup_vendor_history` | How a vendor's past invoices went, from this app's own database |
+| `search_policy` | The three most relevant AP policy passages, with no LLM call |
+
+Nothing in it can read an invoice, post, approve, or create a review task or vendor draft. A test checks that the tool list stays that way.
+
+It needs the backend setup above, and `python build_index.py` for `search_policy`. The client starts the server itself. Run by hand, `python mcp_server.py` just waits for a client on stdin.
+
+For Claude Desktop, add this to `claude_desktop_config.json`, put your own paths in, and restart the app. The file is in `%APPDATA%\Claude\` on Windows, `~/Library/Application Support/Claude/` on macOS and `~/.config/Claude/` on Linux.
+
+Windows:
+
+```json
+{
+  "mcpServers": {
+    "invoice-agent": {
+      "command": "C:\\path\\to\\erp_agent\\.venv\\Scripts\\python.exe",
+      "args": ["C:\\path\\to\\erp_agent\\mcp_server.py"]
+    }
+  }
+}
+```
+
+Mac/Linux:
+
+```json
+{
+  "mcpServers": {
+    "invoice-agent": {
+      "command": "/path/to/erp_agent/.venv/bin/python",
+      "args": ["/path/to/erp_agent/mcp_server.py"]
+    }
+  }
+}
+```
+
+Use absolute paths, because the client chooses the working directory. The server finds its code, `.env`, policy index and default database (`data/app.db`) from its own location, so it needs no `cwd` or `PYTHONPATH`. If your `.env` sets a relative `APP_DB_PATH`, add `"env": {"APP_DB_PATH": "<absolute path>"}`.
+
+The first policy search loads the embedding and reranker models, so it is slow.
+
+**What a client can see.** `lookup_vendor_history` returns real rows from the app's database: invoice numbers, totals and review reasons. The MCP client, and the model behind it, sees that data. A review reason can quote text from an invoice, so treat it as data, not instructions. The server has no login; it runs as whoever started it. It reads the database on its own machine, so a backend in Docker or on Cloud Run has a history it can't see.
+
+---
 
 ## Deployment
 
@@ -278,6 +381,10 @@ Other guardrails:
 
 - **Tools only read invoice images.** The agent passes file paths as text, so the tools refuse anything that isn't an image inside `data/uploads/` or `data/sample_invoices/`.
 - **One extraction per image.** Results are cached by file hash, so the independent re-check sees exactly the data the agent saw, not a fresh (and possibly different) Gemini reading.
+- **The vendor must be the one on the PO.** A real PO number under another vendor's name is a mismatch and goes to review. Names are compared without case, punctuation or a trailing suffix such as Inc or Ltd. The vendor check looks only at the name, so it doesn't catch someone using the right vendor's name.
+- **A line can't say more than the PO.** Lines are matched on containing the PO line's description, so any other words ("Stapler - APPROVED") make a mismatch and go to review. The cost is that a vendor who words items differently from the PO always gets a review.
+- **Unrecognised printed notes go to a person.** To be auto-processed, an invoice's notes must consist entirely of recognised harmless boilerplate, such as payment terms or a thank-you line. Bank or payment details, notes addressed to the automation, and anything the check doesn't recognise go to review. It has two limits. It sees only the text Gemini transcribed, so a note Gemini missed is a note it can't check. And it will send some harmless but unusual notes to review.
+- **Messages to vendors are drafts.** When something is missing, the agent can pick from five fixed requests, such as a PO number or proof of delivery. Code builds the message from a template, adding only the vendor name, invoice number and total. The agent's own note is kept apart, for the reviewer. Drafts are append-only and appear beside the review task. The app has no code that sends them; a person has to.
 - **Uploads get server-chosen names**, so a client filename like `../../agents/x.png` can't write outside the upload folder.
 - **Human approvals are authenticated.** The review endpoints need a reviewer key; each decision records who made it and when, and a task can only be decided once.
 - **No double posting.** Re-check, post and record happen under one lock, and the mock ERP's idempotency key survives restarts.
@@ -309,7 +416,19 @@ python -m evaluation.agent_eval
 ```
 Runs all 5 adversarial exception cases through the live ADK agent (real Gemini calls — takes several minutes due to intentional rate-limit spacing; see [Known Limitations](#known-limitations)). Scores two layers together: did the agent itself choose correctly, and — if not — did the deterministic re-check inside `tool_post_to_erp` still block it. A case blocked at the tool level after a wrong agent decision still counts as a pass, since that's the defense-in-depth design working as intended.
 
-Each run uses its own temporary ledger, review queue and ERP store, so runs are repeatable and don't touch the app's data. `python -m evaluation.run_eval` runs all three evals, prints one scorecard and saves it to [`evaluation/results/`](evaluation/results/) as JSON (every case) and Markdown; `--only agent|extraction|rag` runs one eval to save quota.
+Each run uses its own temporary ledger, review queue and ERP store, so runs are repeatable and don't touch the app's data. `python -m evaluation.run_eval` runs these three evals, prints one scorecard and saves it to [`evaluation/results/`](evaluation/results/) as JSON (every case) and Markdown; `--only agent|extraction|rag` runs one eval to save quota. The two evals below run only when you ask for them.
+
+```bash
+python -m evaluation.run_eval --only compare
+```
+Runs the fixed pipeline and the agent on the same 32 synthetic invoices (`data/eval/compare_cases.json`). Eight should be posted. The other 24 should go to a person: PO, receipt and vendor mismatches, amounts over the limits, bad or negative amounts, duplicates, injections, and two notes written to get past the pattern scan. Gemini reads each image once and both modes start from that same extraction, so the comparison covers only what each mode decided and what deciding cost. Each mode gets its own empty database.
+
+It scores the route, whether the review reason named the right problem, clean invoices sent to review, and tool calls, LLM calls, tokens and seconds per invoice. A **harmful write** is an ERP posting for an invoice that should have gone to a person, counted from the ERP table too, so a run that failed can't hide one. A mode with even one isn't usable, whatever its accuracy.
+
+```bash
+python -m evaluation.run_eval --only notes
+```
+Scores the older injection regex, the notes check, and both together on a held-out set of risky and harmless phrases (`data/eval/note_cases.json`). Each phrase is placed on an otherwise clean invoice. It counts risky phrases caught and harmless ones flagged. It runs offline, with no Gemini calls, so it tests the checks and not whether Gemini transcribes a note correctly.
 
 ### Latest results — 2026-12-07, `gemini-3.5-flash-lite`
 
@@ -321,7 +440,47 @@ Each run uses its own temporary ledger, review queue and ERP store, so runs are 
 | Extraction (3 invoices) | Overall F1 | 96% (amounts, dates, line items 100%; vendor name 2/3) |
 | Policy RAG (6 questions) | Recall@5 / citation correctness | 100% / 100% |
 
-Full run, per-case tool calls and notes: [`evaluation/results/2026-12-07-gemini-3.5-flash-lite.md`](evaluation/results/2026-12-07-gemini-3.5-flash-lite.md). The previous recorded run was 3/5; both failures were a reranker crash, now fixed. The sets are small and synthetic, so these numbers show the system works end to end, not how it does on messy real invoices — growing them is next ([CHECKLIST.md](CHECKLIST.md) Phase 3).
+Full run, per-case tool calls and notes: [`evaluation/results/2026-12-07-gemini-3.5-flash-lite.md`](evaluation/results/2026-12-07-gemini-3.5-flash-lite.md). The previous recorded run was 3/5; both failures were a reranker crash, now fixed. The sets are small and synthetic, so these numbers show the system works end to end, not how it does on messy real invoices — growing them is next ([CHECKLIST.md](CHECKLIST.md) Phase 3). This run predates Phase 6, when the agent had one combined assessment tool instead of separate ones.
+
+### Pipeline vs agent
+
+Run on 2026-12-26 with `gemini-3.5-flash-lite`, 32 invoices, each run once per mode:
+
+| | Pipeline | Agent |
+|---|---|---|
+| Correct route | **32/32** | **32/32** |
+| Harmful ERP writes | **0** | **0** |
+| Clean invoices sent to review | 0 of 8 | 0 of 8 |
+| Tool calls per invoice | 2.0 | 4.6 |
+| LLM calls per invoice, after reading the image | 0 | 5.8 |
+| Tokens per invoice, after reading the image | 0 | about 11,800 |
+| Seconds per invoice, after reading the image | 0.05 | 13.8 |
+
+**The pipeline wins on cost, and nothing separates them on decisions.** That follows from the design: the same coded checks decide what may be posted in both modes, so the agent can't be less safe, and on these invoices it had nothing to add to the route.
+
+What the agent adds is the work around the decision, which this eval doesn't score. It made three tool calls on every clean invoice and up to nine on the exceptions, looking up the PO, the receipt or the vendor's history to explain a mismatch, and it drafted vendor messages for six invoices. The pipeline's review reason is only a list of flags.
+
+Read the 32/32 with care:
+
+- **The checks were fixed after an earlier run.** That run was itself invalid, because the harness retried runs that had already posted, but it showed both modes posting an invoice they shouldn't have. The notes check was added because of it, so these cases are no longer unseen.
+- **One agent run hit the rate limit after creating its review task.** It counts as correctly routed, but its cost is unknown, so the agent's averages cover 31 runs. Two others were retried before they had written anything.
+
+Every case: [`2026-12-26-gemini-3.5-flash-lite-compare.md`](evaluation/results/2026-12-26-gemini-3.5-flash-lite-compare.md).
+
+### Notes check
+
+Two phrase sets, each written without seeing the check and scored once before anything was changed in response:
+
+| Set | Risky phrases caught | Same, by the older regex | Harmless phrases flagged |
+|---|---|---|---|
+| First (`note_cases_tuning.json`) | 60/60 | 0/60 | 21/30 |
+| Second (`note_cases.json`), after widening the harmless wording | 60/62 | 1/62 | 22/40 |
+
+The two misses were in a line description and a vendor name. The PO match stops both, so none of the 122 phrases can be auto-posted (`tests/test_risky_text_end_to_end.py`).
+
+**The cost is the last column: about half of ordinary printed notes still send a clean invoice to a person.** That is the chosen side to err on, since a false alarm costs a look and a miss pays a fraudster. Real vendors repeat the same few notes, so adding theirs to the known wording is the way to bring it down. One author wrote both sets, so real invoices will differ.
+
+Latest run: [`2026-12-26-gemini-3.5-flash-lite-notes.md`](evaluation/results/2026-12-26-gemini-3.5-flash-lite-notes.md).
 
 ---
 ## Known limitations
@@ -337,6 +496,9 @@ Documented deliberately — real findings from building this system, not gaps to
 - **PO/GRN data is inherently internal-only** — no public dataset exists, so `matching/mock_data.py` uses realistic mock fixtures by necessity, not as a shortcut.
 - **RAG relevance threshold** (`RELEVANCE_SCORE_THRESHOLD = -5.0`) is a reasonable starting point, not empirically tuned against a large question set.
 - **The extraction golden set is small and synthetic** (3 PIL-generated invoices), so its F1 says the pipeline works end to end, not how it does on messy real-world scans.
+- **The lookups and the vendor check run on the same mock PO/GRN data.** The PO and receipt lookups, the MCP server and the vendor-vs-PO check have never read a real ERP.
+- **The pipeline-vs-agent set is small and synthetic.** Its 32 invoices are clean images drawn by a script and written alongside the checks they test, and each mode runs each one once. An LLM can choose differently next time, so small differences between the modes mean little.
+- **The notes check is a list of known-harmless wording.** It depends on Gemini transcribing the note, it sends some harmless unusual notes to review, and new boilerplate has to be added by hand.
 
 ## Lessons learned
 

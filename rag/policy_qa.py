@@ -2,9 +2,10 @@ import os
 
 from dotenv import load_dotenv
 from google import genai
+from google.genai import types
 
 from observability.tracing import record_gemini_usage, tracer
-from settings import gemini_model_id
+from settings import gemini_model_id, gemini_retry_options
 
 from .reranker import rerank
 from .retriever import retrieve
@@ -31,7 +32,10 @@ _client = None
 def _get_client():
     global _client
     if _client is None:
-        _client = genai.Client(api_key=os.environ["GOOGLE_API_KEY"])
+        _client = genai.Client(
+            api_key=os.environ["GOOGLE_API_KEY"],
+            http_options=types.HttpOptions(retry_options=gemini_retry_options()),
+        )
     return _client
 
 

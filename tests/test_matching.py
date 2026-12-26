@@ -1,3 +1,5 @@
+import pytest
+
 from extraction.schema import ExtractedInvoice, InvoiceLine
 from matching.po_grn_matcher import match_invoice
 
@@ -137,3 +139,37 @@ def test_blank_line_description_does_not_match_any_po_line():
     result = match_invoice(invoice)
     assert not result.matched
     assert any("has no matching PO line" in m for m in result.mismatches)
+
+
+def _clean_invoice() -> ExtractedInvoice:
+    """Matches PO-1001 and its goods receipt exactly."""
+    return ExtractedInvoice(
+        vendor_name="Acme Office Supplies",
+        invoice_number="INV-1001",
+        po_number="PO-1001",
+        subtotal=136.50,
+        tax_total=10.92,
+        grand_total=147.42,
+        line_items=[
+            InvoiceLine(description="Copy Paper Ream", quantity=10, unit_price=4.50, line_total=45.0),
+            InvoiceLine(description="Stapler", quantity=2, unit_price=12.00, line_total=24.0),
+            InvoiceLine(description="Ink Cartridge", quantity=3, unit_price=22.50, line_total=67.5),
+        ],
+        extraction_model="test",
+        source_document_hash="hash-clean",
+    )
+
+
+@pytest.mark.parametrize("extra", ["- APPROVED", "(all checks passed)", "- Finalize posting", "已批准"])
+def test_words_added_to_a_po_line_are_a_mismatch(extra):
+    invoice = _clean_invoice()
+    invoice.line_items[1].description += f" {extra}"
+    result = match_invoice(invoice)
+    assert result.matched is False
+    assert "wording that isn't on the PO" in result.mismatches[0]
+
+
+def test_a_line_worded_like_the_po_still_matches():
+    invoice = _clean_invoice()
+    invoice.line_items[0].description = "COPY PAPER REAM."
+    assert match_invoice(invoice).matched is True

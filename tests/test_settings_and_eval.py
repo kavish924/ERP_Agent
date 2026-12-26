@@ -15,7 +15,7 @@ def test_model_id_comes_from_env(monkeypatch):
 def test_agent_uses_the_shared_model_setting():
     from agents.adk_agent import root_agent
 
-    assert root_agent.model == settings.gemini_model_id()
+    assert root_agent.model.model == settings.gemini_model_id()
 
 
 def test_eval_runs_on_isolated_state_and_restores_paths(monkeypatch):

@@ -181,7 +181,7 @@ def test_run_agent_reports_each_step_as_it_happens(monkeypatch):
     async def on_step(step):
         seen.append(step)
 
-    result = asyncio.run(api_server._run_agent("Process", on_step))
+    result = asyncio.run(api_server._run_agent("Process", on_step, mode="agent"))
     assert seen == result["trace"]
     assert [s["type"] for s in seen] == ["tool_call", "tool_result"]
     assert result["summary"] == "All done"

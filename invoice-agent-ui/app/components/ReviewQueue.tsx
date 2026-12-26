@@ -150,7 +150,19 @@ export function ReviewQueue({
                                     <td>
                                         <span className={`risk risk-${risk}`}>{risk}</span>
                                     </td>
-                                    <td className="reason">{t.reason}</td>
+                                    <td className="reason">
+                                        {t.reason}
+                                        {t.clarification && (
+                                            <details className="draft">
+                                                <summary>Drafted vendor message (not sent)</summary>
+                                                <p className="draft-subject">{t.clarification.subject}</p>
+                                                <pre className="draft-body">{t.clarification.body}</pre>
+                                                {t.clarification.agent_note && (
+                                                    <p className="muted">Agent&rsquo;s note: {t.clarification.agent_note}</p>
+                                                )}
+                                            </details>
+                                        )}
+                                    </td>
                                     <td>
                                         {o ? (
                                             <span

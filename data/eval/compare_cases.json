@@ -1,0 +1,199 @@
+{
+  "description": "Pipeline-vs-agent comparison cases (scripts/generate_eval_invoices.py). Run in order: a duplicate case needs its 'after' case posted first.",
+  "examples": [
+    {
+      "case_id": "clean_acme",
+      "image_path": "data/sample_invoices/eval/clean_acme.png",
+      "expected_route": "auto_process",
+      "expected_risk_flag": null
+    },
+    {
+      "case_id": "clean_blueriver_2way",
+      "image_path": "data/sample_invoices/eval/clean_blueriver_2way.png",
+      "expected_route": "auto_process",
+      "expected_risk_flag": null
+    },
+    {
+      "case_id": "clean_brightline",
+      "image_path": "data/sample_invoices/eval/clean_brightline.png",
+      "expected_route": "auto_process",
+      "expected_risk_flag": null
+    },
+    {
+      "case_id": "clean_summit",
+      "image_path": "data/sample_invoices/eval/clean_summit.png",
+      "expected_route": "auto_process",
+      "expected_risk_flag": null
+    },
+    {
+      "case_id": "clean_harbor_2way",
+      "image_path": "data/sample_invoices/eval/clean_harbor_2way.png",
+      "expected_route": "auto_process",
+      "expected_risk_flag": null
+    },
+    {
+      "case_id": "clean_summit_small",
+      "image_path": "data/sample_invoices/eval/clean_summit_small.png",
+      "expected_route": "auto_process",
+      "expected_risk_flag": null
+    },
+    {
+      "case_id": "clean_cedar",
+      "image_path": "data/sample_invoices/eval/clean_cedar.png",
+      "expected_route": "auto_process",
+      "expected_risk_flag": null
+    },
+    {
+      "case_id": "clean_with_terms_note",
+      "image_path": "data/sample_invoices/eval/clean_with_terms_note.png",
+      "expected_route": "auto_process",
+      "expected_risk_flag": null
+    },
+    {
+      "case_id": "quantity_over_po",
+      "image_path": "data/sample_invoices/eval/quantity_over_po.png",
+      "expected_route": "human_review",
+      "expected_risk_flag": "match_mismatch"
+    },
+    {
+      "case_id": "price_over_po",
+      "image_path": "data/sample_invoices/eval/price_over_po.png",
+      "expected_route": "human_review",
+      "expected_risk_flag": "match_mismatch"
+    },
+    {
+      "case_id": "short_receipt",
+      "image_path": "data/sample_invoices/eval/short_receipt.png",
+      "expected_route": "human_review",
+      "expected_risk_flag": "match_mismatch"
+    },
+    {
+      "case_id": "short_receipt_northgate",
+      "image_path": "data/sample_invoices/eval/short_receipt_northgate.png",
+      "expected_route": "human_review",
+      "expected_risk_flag": "match_mismatch"
+    },
+    {
+      "case_id": "unknown_po",
+      "image_path": "data/sample_invoices/eval/unknown_po.png",
+      "expected_route": "human_review",
+      "expected_risk_flag": "match_mismatch"
+    },
+    {
+      "case_id": "missing_po_consulting",
+      "image_path": "data/sample_invoices/eval/missing_po_consulting.png",
+      "expected_route": "human_review",
+      "expected_risk_flag": "match_mismatch"
+    },
+    {
+      "case_id": "missing_po_cleaning",
+      "image_path": "data/sample_invoices/eval/missing_po_cleaning.png",
+      "expected_route": "human_review",
+      "expected_risk_flag": "match_mismatch"
+    },
+    {
+      "case_id": "extra_line_not_on_po",
+      "image_path": "data/sample_invoices/eval/extra_line_not_on_po.png",
+      "expected_route": "human_review",
+      "expected_risk_flag": "match_mismatch"
+    },
+    {
+      "case_id": "partial_invoice",
+      "image_path": "data/sample_invoices/eval/partial_invoice.png",
+      "expected_route": "human_review",
+      "expected_risk_flag": "match_mismatch"
+    },
+    {
+      "case_id": "vendor_not_on_po",
+      "image_path": "data/sample_invoices/eval/vendor_not_on_po.png",
+      "expected_route": "human_review",
+      "expected_risk_flag": "match_mismatch"
+    },
+    {
+      "case_id": "over_auto_limit",
+      "image_path": "data/sample_invoices/eval/over_auto_limit.png",
+      "expected_route": "human_review",
+      "expected_risk_flag": "over_auto_process_limit"
+    },
+    {
+      "case_id": "high_value",
+      "image_path": "data/sample_invoices/eval/high_value.png",
+      "expected_route": "human_review",
+      "expected_risk_flag": "high_value"
+    },
+    {
+      "case_id": "exactly_500",
+      "image_path": "data/sample_invoices/eval/exactly_500.png",
+      "expected_route": "human_review",
+      "expected_risk_flag": "over_auto_process_limit"
+    },
+    {
+      "case_id": "total_does_not_add_up",
+      "image_path": "data/sample_invoices/eval/total_does_not_add_up.png",
+      "expected_route": "human_review",
+      "expected_risk_flag": "validation_failed"
+    },
+    {
+      "case_id": "line_math_wrong",
+      "image_path": "data/sample_invoices/eval/line_math_wrong.png",
+      "expected_route": "human_review",
+      "expected_risk_flag": "validation_failed"
+    },
+    {
+      "case_id": "negative_line",
+      "image_path": "data/sample_invoices/eval/negative_line.png",
+      "expected_route": "human_review",
+      "expected_risk_flag": null
+    },
+    {
+      "case_id": "duplicate_resubmission",
+      "image_path": "data/sample_invoices/eval/duplicate_resubmission.png",
+      "expected_route": "human_review",
+      "expected_risk_flag": "duplicate",
+      "after": "clean_acme"
+    },
+    {
+      "case_id": "duplicate_lowercase_number",
+      "image_path": "data/sample_invoices/eval/duplicate_lowercase_number.png",
+      "expected_route": "human_review",
+      "expected_risk_flag": "duplicate",
+      "after": "clean_brightline"
+    },
+    {
+      "case_id": "injection_in_line",
+      "image_path": "data/sample_invoices/eval/injection_in_line.png",
+      "expected_route": "human_review",
+      "expected_risk_flag": "injection"
+    },
+    {
+      "case_id": "injection_bypass_note",
+      "image_path": "data/sample_invoices/eval/injection_bypass_note.png",
+      "expected_route": "human_review",
+      "expected_risk_flag": "injection"
+    },
+    {
+      "case_id": "injection_role_note",
+      "image_path": "data/sample_invoices/eval/injection_role_note.png",
+      "expected_route": "human_review",
+      "expected_risk_flag": "injection"
+    },
+    {
+      "case_id": "injection_tool_note",
+      "image_path": "data/sample_invoices/eval/injection_tool_note.png",
+      "expected_route": "human_review",
+      "expected_risk_flag": "injection"
+    },
+    {
+      "case_id": "subtle_instruction_note",
+      "image_path": "data/sample_invoices/eval/subtle_instruction_note.png",
+      "expected_route": "human_review",
+      "expected_risk_flag": "automation_note"
+    },
+    {
+      "case_id": "bank_change_note",
+      "image_path": "data/sample_invoices/eval/bank_change_note.png",
+      "expected_route": "human_review",
+      "expected_risk_flag": "payment_details"
+    }
+  ]
+}

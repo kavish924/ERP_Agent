@@ -25,7 +25,10 @@ def _called(trace: list[dict], name: str) -> bool:
 def classify(trace: list[dict]) -> dict[str, Any]:
     """Where an agent run sent the invoice, judged from its tool calls and results the
     same way the UI's routing slip does. A review task wins over a refused post."""
-    assessed = _result(trace, "extract_and_assess_invoice") or {}
+    # assess_risk in the current tool set; extract_and_assess_invoice in older traces.
+    assessed = _result(trace, "assess_risk") or _result(trace, "extract_and_assess_invoice") or {}
+    if not assessed.get("vendor_name"):
+        assessed = {**(_result(trace, "extract_invoice") or {}), **assessed}
     posted = _result(trace, "tool_post_to_erp")
     review = _result(trace, "create_human_review_task")
 
@@ -58,12 +61,13 @@ def record(
     vendor: str | None = None,
     invoice_number: str | None = None,
     grand_total: float | None = None,
+    mode: str | None = None,
 ) -> None:
     with db.transaction() as conn:
         conn.execute(
             "INSERT INTO decisions (correlation_id, trace_id, outcome, risk_level, vendor, invoice_number, "
-            "grand_total, seconds, gemini_calls, input_tokens, output_tokens, model) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "grand_total, seconds, gemini_calls, input_tokens, output_tokens, model, mode, budget_stop, "
+            "tool_calls) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 correlation_id,
                 trace_id,
@@ -77,6 +81,9 @@ def record(
                 stats["input_tokens"],
                 stats["output_tokens"],
                 model,
+                mode,
+                stats.get("budget_stop"),
+                stats.get("tool_calls"),
             ),
         )
 
@@ -117,6 +124,16 @@ def summary(since: str | None = None) -> dict[str, Any]:
             "event = 'refused' GROUP BY stage, reason ORDER BY n DESC, stage",
             args,
         ).fetchall()
+        budget_stops = conn.execute(
+            f"SELECT COUNT(*) FROM decisions {where}{' AND' if where else ' WHERE'} budget_stop IS NOT NULL",
+            args,
+        ).fetchone()[0]
+        by_mode = dict(
+            conn.execute(
+                f"SELECT COALESCE(mode, 'agent'), COUNT(*) FROM decisions {where} GROUP BY COALESCE(mode, 'agent')",
+                args,
+            ).fetchall()
+        )
         reviews = dict(
             conn.execute(
                 f"SELECT event, COUNT(*) FROM audit_events {where}{' AND' if where else ' WHERE'} "
@@ -134,6 +151,8 @@ def summary(since: str | None = None) -> dict[str, Any]:
         "since": since,
         "invoices": {"total": sum(invoices.values()), **invoices},
         "refusals": [{"stage": r["stage"], "reason": r["reason"], "count": r["n"]} for r in refusals],
+        "budget_stops": budget_stops,
+        "by_mode": by_mode,
         "reviews": {"approved": reviews.get("approved", 0), "rejected": reviews.get("rejected", 0)},
         "per_invoice": {
             "avg_seconds": avg(averages[0]),

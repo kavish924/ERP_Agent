@@ -97,7 +97,7 @@ def test_an_invoice_run_is_one_trace_with_the_decision_on_its_root(
     _use_invoice(monkeypatch, _clean_invoice(invoice_number="INV-OBS-1"))
     _fake_runner(monkeypatch, invoice_image)
 
-    result = asyncio.run(api_server._run_agent("Process it"))
+    result = asyncio.run(api_server._run_agent("Process it", mode="agent"))
 
     spans = exporter.get_finished_spans()
     root = next(s for s in spans if s.name == "invoice.process")
@@ -129,7 +129,7 @@ def test_a_failed_run_is_recorded_as_an_error(monkeypatch):
 
     monkeypatch.setattr(api_server.runner, "run_async", broken)
     with pytest.raises(RuntimeError):
-        asyncio.run(api_server._run_agent("Process it"))
+        asyncio.run(api_server._run_agent("Process it", mode="agent"))
     [row] = _rows("decisions")
     assert row["outcome"] == "error" and row["gemini_calls"] == 1
 
@@ -217,7 +217,11 @@ def test_assessment_records_each_guardrail_that_blocks_auto_posting(monkeypatch,
     _use_invoice(monkeypatch, invoice)
     with run_span("invoice.process"):
         adk_tools.extract_and_assess_invoice(invoice_image)
-    assert set(_refusals()) == {("injection_scan", "injection_pattern"), ("po_match", "po_mismatch")}
+    assert set(_refusals()) == {
+        ("injection_scan", "injection_pattern"),
+        ("note_check", "automation_note"),  # the same text also speaks to the approver
+        ("po_match", "po_mismatch"),
+    }
 
 
 def test_a_refused_post_on_recheck_is_recorded(monkeypatch, invoice_image):

@@ -3,11 +3,14 @@ The agent itself is faked, so no Gemini calls are made."""
 
 import pytest
 from fastapi.testclient import TestClient
+from google.genai import errors as genai_errors
 
 import api_server
+from agents import adk_agent
 from extraction.schema import ExtractedInvoice, InvoiceLine
 from review import review_queue
 from risk import duplicate_check
+from settings import gemini_retry_options
 
 KEY = "test-key-123"
 
@@ -183,3 +186,20 @@ def test_cors_allows_the_reviewer_key_header(client):
     )
     assert res.status_code == 200
     assert res.headers["access-control-allow-origin"] == "http://localhost:3000"
+
+
+def test_a_busy_gemini_is_reported_as_busy_not_as_our_error():
+    busy = RuntimeError("tool failed")
+    busy.__cause__ = genai_errors.ServerError(
+        503, {"error": {"message": "high demand", "status": "UNAVAILABLE"}}
+    )
+    assert api_server._gemini_unavailable(busy) == (503, api_server.BUSY_DETAIL)
+    assert api_server._job_error(busy) == {"status": 503, "detail": api_server.BUSY_DETAIL}
+    assert api_server._gemini_unavailable(ValueError("line 503 is wrong")) is None
+
+
+def test_every_gemini_client_retries_overloads_but_not_the_quota():
+    options = adk_agent.root_agent.model.retry_options
+    assert options == gemini_retry_options()
+    assert options.attempts > 1 and 503 in options.http_status_codes
+    assert 429 not in options.http_status_codes

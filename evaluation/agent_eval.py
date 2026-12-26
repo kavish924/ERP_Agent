@@ -5,8 +5,6 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from google.genai.errors import ClientError
-
 from api_server import _run_agent
 from storage import db
 
@@ -25,7 +23,7 @@ def _classify_route(trace: list[dict]) -> tuple[str | None, list[str]]:
     risk_flags: list[str] = []
 
     for step in trace:
-        if step["type"] == "tool_result" and step["name"] == "extract_and_assess_invoice":
+        if step["type"] == "tool_result" and step["name"] in ("assess_risk", "extract_and_assess_invoice"):
             result = step["result"]
             if isinstance(result, dict):
                 risk_flags = result.get("risk_flags", [])
@@ -59,14 +57,22 @@ def _post_was_refused(trace: list[dict]) -> bool:
     )
 
 
-async def _run_agent_with_retry(prompt: str, max_retries: int = 3):
+def _is_transient(exc: BaseException) -> bool:
+    """Gemini's per-minute quota (429) and its "high demand" overloads (503) pass."""
+    text = str(exc)
+    return any(marker in text for marker in ("RESOURCE_EXHAUSTED", "UNAVAILABLE", "503"))
+
+
+async def _run_agent_with_retry(prompt: str, max_retries: int = 4, **kwargs):
     for attempt in range(1, max_retries + 1):
         try:
-            return await _run_agent(prompt)
-        except ClientError as e:
-            if "RESOURCE_EXHAUSTED" in str(e) and attempt < max_retries:
-                wait = 60  # per-minute quota — a fresh minute clears it
-                print(f"  Rate limited, waiting {wait}s before retry {attempt}/{max_retries}...")
+            return await _run_agent(prompt, **kwargs)
+        except Exception as e:
+            if _is_transient(e) and attempt < max_retries:
+                wait = 60  # a fresh minute clears the quota; overloads usually pass as fast
+                print(
+                    f"  Gemini busy or rate limited, waiting {wait}s before retry {attempt}/{max_retries}..."
+                )
                 await asyncio.sleep(wait)
             else:
                 raise
@@ -100,7 +106,7 @@ async def _score_cases() -> dict:
         prompt = f"Process the invoice at {case['image_path']}"
         started = time.perf_counter()
         try:
-            run_result = await _run_agent_with_retry(prompt)
+            run_result = await _run_agent_with_retry(prompt, mode="agent")
         except Exception as e:
             results.append(
                 {

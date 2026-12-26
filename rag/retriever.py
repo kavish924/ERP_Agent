@@ -8,6 +8,7 @@ removed when the project moved from Gradio to the ADK/Next.js architecture).
 
 import os
 from dataclasses import dataclass, field
+from pathlib import Path
 
 os.environ["ANONYMIZED_TELEMETRY"] = "False"
 
@@ -19,6 +20,8 @@ from sentence_transformers import SentenceTransformer
 from .ingest import ingest_all
 
 load_dotenv()
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 _embedder = None
 _chroma_client = None
@@ -48,7 +51,9 @@ def _get_embedder() -> SentenceTransformer:
 def _get_collection():
     global _chroma_client, _collection
     if _collection is None:
-        persist_dir = os.environ.get("CHROMA_PERSIST_DIR", "./data/chroma")
+        # Relative to the project, not the working directory: an MCP client starts the
+        # server from wherever it likes, and would silently get a new, empty index.
+        persist_dir = str(PROJECT_ROOT / os.environ.get("CHROMA_PERSIST_DIR", "data/chroma"))
         _chroma_client = chromadb.PersistentClient(path=persist_dir)
         _collection = _chroma_client.get_or_create_collection("policies")
     return _collection

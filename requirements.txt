@@ -6,6 +6,7 @@
 # Agent + LLM (Gemini via Google ADK). Pinned: ADK has changed its default-model policy
 # between releases, which silently swapped the model under this app once.
 google-adk==2.15.1
+mcp==2.4.0  # mcp_server.py: the read-only lookups over MCP
 google-genai==2.34.0
 
 # API server

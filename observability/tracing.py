@@ -78,6 +78,9 @@ class RunStats:
     input_tokens: int = 0
     output_tokens: int = 0
     cache_hits: int = 0
+    tool_calls: int = 0
+    # Which budget stopped the agent ("steps", "tokens" or "seconds"), if one did.
+    budget_stop: str | None = None
     models: set[str] = field(default_factory=set)
     # Audit rows waiting to be written. A refusal usually happens inside a database
     # transaction that it is about to roll back, so the row is written after the run.
@@ -90,6 +93,8 @@ class RunStats:
             "input_tokens": self.input_tokens,
             "output_tokens": self.output_tokens,
             "cache_hits": self.cache_hits,
+            "tool_calls": self.tool_calls,
+            "budget_stop": self.budget_stop,
         }
 
 

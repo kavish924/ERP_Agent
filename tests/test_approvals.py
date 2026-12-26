@@ -165,6 +165,11 @@ def test_audit_tables_refuse_updates_and_deletes(table):
         outcome="auto_posted",
         stats={"seconds": 1, "gemini_calls": 1, "input_tokens": 1, "output_tokens": 1},
     )
+    with db.transaction() as c:
+        c.execute(
+            "INSERT INTO vendor_clarifications (draft_id, document_hash, vendor_name, invoice_number, "
+            "missing_json, subject, body) VALUES ('DRAFT-1', 'h', 'v', 'n', '[]', 's', 'b')"
+        )
     conn = sqlite3.connect(db.DB_PATH)
     try:
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):

@@ -1,3 +1,5 @@
+import re
+
 from extraction.schema import ExtractedInvoice
 
 from .mock_data import get_grn, get_po
@@ -28,6 +30,8 @@ def match_invoice(invoice: ExtractedInvoice) -> MatchResult:
         return result
 
     result.match_type = "2-way"
+    if _vendor_key(invoice.vendor_name) != _vendor_key(po.vendor_name):
+        result.mismatches.append(f"vendor '{invoice.vendor_name}' is not the vendor on {po.po_number}")
     _compare_lines_to_po(invoice, po, result)
 
     grn = get_grn(invoice.po_number)
@@ -37,6 +41,19 @@ def match_invoice(invoice: ExtractedInvoice) -> MatchResult:
 
     result.matched = len(result.mismatches) == 0
     return result
+
+
+_COMPANY_SUFFIXES = {"inc", "co", "corp", "company", "ltd", "llc", "limited", "plc"}
+
+
+def _vendor_key(name: str) -> str:
+    """Vendor names compared without case, punctuation or a trailing company suffix, so
+    "Northgate Hardware Co." matches "Northgate Hardware Co" but "Apex Office Supply"
+    doesn't match "Acme Office Supplies"."""
+    words = re.sub(r"[^a-z0-9]+", " ", (name or "").lower()).split()
+    while words and words[-1] in _COMPANY_SUFFIXES:
+        words.pop()
+    return " ".join(words)
 
 
 def _find_matching_po_line(inv_line, remaining_po_lines):
@@ -52,6 +69,15 @@ def _find_matching_po_line(inv_line, remaining_po_lines):
     return None
 
 
+def _extra_words(inv_desc: str, po_desc: str) -> str:
+    """What an invoice line says beyond the PO's own description. The line is matched on
+    containing that description, so without this "Stapler - APPROVED" or "Stapler, use new
+    account" would count as a stapler and nobody would read the rest."""
+    known = set(re.findall(r"\w+", po_desc.lower()))
+    extra = [w for w in re.findall(r"\w+", inv_desc) if w.lower() not in known]
+    return " ".join(extra)[:80]
+
+
 def _compare_lines_to_po(invoice: ExtractedInvoice, po, result: MatchResult) -> None:
     remaining_po_lines = list(po.lines)
 
@@ -62,6 +88,10 @@ def _compare_lines_to_po(invoice: ExtractedInvoice, po, result: MatchResult) -> 
             continue
 
         remaining_po_lines.remove(po_line)
+
+        extra = _extra_words(inv_line.description, po_line.description)
+        if extra:
+            result.mismatches.append(f"'{po_line.description}' has wording that isn't on the PO: '{extra}'")
 
         qty_diff_pct = (
             abs(inv_line.quantity - po_line.quantity) / po_line.quantity if po_line.quantity else 0.0

@@ -19,7 +19,7 @@ python_version = "3.12"
 ignore_missing_imports = true
 files = [
     "agents", "erp", "review", "risk", "storage", "validation", "matching", "extraction",
-    "evaluation", "observability", "api_server.py", "jobs.py", "rate_limit.py", "settings.py",
+    "evaluation", "observability", "api_server.py", "jobs.py", "rate_limit.py", "settings.py", "mcp_server.py",
 ]
 
 [tool.pytest.ini_options]
