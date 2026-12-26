@@ -11,6 +11,7 @@ export default function Home() {
     const [tab, setTab] = useState<Tab>("process");
     const [mode, setMode] = useState<Mode>("sample");
     const [apiUp, setApiUp] = useState<boolean | null>(null);
+    const [waking, setWaking] = useState(false);
 
     // Held in memory only, never in storage; re-entered after a reload.
     const [reviewerKey, setReviewerKey] = useState("");
@@ -21,13 +22,26 @@ export default function Home() {
     const [liveOutcomes, setLiveOutcomes] = useState<Record<string, Outcome>>({});
 
     useEffect(() => {
+        // A hosted backend that scaled to zero holds this request while it starts and loads
+        // its models, so wait for it. One that isn't running at all refuses straight away.
         const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 2500);
+        const slow = setTimeout(() => setWaking(true), 2500);
+        const giveUp = setTimeout(() => ctrl.abort(), 120_000);
+        const stop = () => {
+            clearTimeout(slow);
+            clearTimeout(giveUp);
+        };
         fetch(`${API_URL}/api/health`, { signal: ctrl.signal })
             .then((r) => setApiUp(r.ok))
             .catch(() => setApiUp(false))
-            .finally(() => clearTimeout(timer));
-        return () => ctrl.abort();
+            .finally(() => {
+                stop();
+                setWaking(false);
+            });
+        return () => {
+            stop();
+            ctrl.abort();
+        };
     }, []);
 
     async function loadQueue() {
@@ -49,7 +63,7 @@ export default function Home() {
 
     return (
         <>
-            <TopBar tab={tab} onTab={setTab} mode={mode} onMode={setMode} apiUp={apiUp} pending={pending} />
+            <TopBar tab={tab} onTab={setTab} mode={mode} onMode={setMode} apiUp={apiUp} waking={waking} pending={pending} />
             <main className="page">
                 <div role="tabpanel" id="panel-process" aria-labelledby="tab-process" hidden={tab !== "process"}>
                     <ProcessDesk

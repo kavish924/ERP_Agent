@@ -1,5 +1,6 @@
 "use client";
 import { useRef } from "react";
+import { API_URL } from "../lib/api";
 
 export type Tab = "process" | "policy" | "review";
 export type Mode = "sample" | "live";
@@ -16,6 +17,7 @@ export function TopBar({
     mode,
     onMode,
     apiUp,
+    waking,
     pending,
 }: {
     tab: Tab;
@@ -23,6 +25,8 @@ export function TopBar({
     mode: Mode;
     onMode: (m: Mode) => void;
     apiUp: boolean | null;
+    /** The first health check is taking a while: a hosted backend is starting. */
+    waking: boolean;
     pending: number | null;
 }) {
     const refs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -74,7 +78,11 @@ export function TopBar({
             </div>
             <div className="mode">
                 <span className="mode-note" aria-live="polite">
-                    {mode === "sample" ? "Synthetic invoices, no backend" : liveHint}
+                    {mode === "live"
+                        ? liveHint
+                        : waking
+                          ? "Live API starting, about 1 min"
+                          : "Synthetic invoices, no backend"}
                 </span>
                 <div className="mode-switch" role="group" aria-label="Data source">
                     <button type="button" aria-pressed={mode === "sample"} onClick={() => onMode("sample")}>
@@ -85,7 +93,13 @@ export function TopBar({
                         aria-pressed={mode === "live"}
                         onClick={() => onMode("live")}
                         disabled={!apiUp}
-                        title={apiUp ? undefined : "Start the backend on port 8015 to use the live API"}
+                        title={
+                            apiUp
+                                ? undefined
+                                : waking
+                                  ? "The live API is starting. This turns on by itself."
+                                  : `The live API at ${API_URL} isn't answering`
+                        }
                     >
                         Live API
                     </button>
