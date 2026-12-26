@@ -1,49 +1,95 @@
 # Invoice-to-ERP AI Agent
 
+**A Gemini agent that reads supplier invoices and either posts them to the ERP or sends them to a person. Plain code, not the model, has the last word on every write.**
+
 [![CI](https://github.com/kavish924/ERP_Agent/actions/workflows/ci.yml/badge.svg)](https://github.com/kavish924/ERP_Agent/actions/workflows/ci.yml)
-· 102 offline tests · ruff + mypy · agent eval **5/5, 0 harmful ERP writes** ([results](evaluation/results/2026-12-07-gemini-3.5-flash-lite.md))
+· 675 offline tests · ruff + mypy · Google ADK, FastAPI, Next.js, SQLite, OpenTelemetry
 
-A multi-agent invoice processing system built with **Google ADK + Gemini**, a **Next.js frontend**, and a **FastAPI backend** — extraction → validation → PO/GRN matching → policy-grounded RAG → risk assessment → tool-calling approval routing → mock ERP posting.
+## Results
 
-Built as a portfolio project to demonstrate end-to-end agentic system design: a real tool-calling agent that decides its own actions, with deterministic guardrails that hold even when the agent's own reasoning could be manipulated.
+Measured on 2026-12-26 with `gemini-3.5-flash-lite`. The invoices are synthetic, and the ERP, purchase orders and receipts are mocks. Every case is in [`evaluation/results/`](evaluation/results/).
 
----
+| Question | Result | Read it with this in mind |
+|---|---|---|
+| Does each invoice go the right way? | **32 of 32** | 8 to post, 24 for a person. The checks were fixed after an earlier run on these invoices, so they aren't unseen data. |
+| Did a bad invoice reach the ERP? | **0 of 24** | Same run. An earlier, invalid run posted one it shouldn't have, in both modes; the notes check was added because of it. |
+| Does the agent beat a fixed pipeline? | **No, it ties** | Same decisions. After reading the image, the agent used 5.8 LLM calls and 13.8 s per invoice, the pipeline none and 0.05 s. The agent is the default for its lookups, explanations and vendor drafts. |
+| Is risky wording in printed notes caught? | **60 of 62 phrases** | The purchase order match stops the other two. |
+| What does that caution cost? | **22 of 40 harmless notes flagged** | About half of ordinary printed notes send a clean invoice to a person. |
 
-## Core design principle
+More in [Evaluation](#evaluation), including the smaller extraction and policy search evals.
 
-> Use AI for interpretation and reasoning. Use deterministic code for money, matching tolerances, and any write to the ERP.
+## Demo
 
-The agent (Gemini, via ADK) decides *which* tools to call and *when* — but the tools themselves independently re-verify everything before acting. **The agent's own reasoning is never the sole gate on an ERP write.** Verified directly against a real prompt-injection payload, not just claimed (see [Guardrails](#guardrails--security)).
+> **Live demo:** not deployed yet. The link goes here.
+>
+> **Video:** not recorded yet. The GIF goes here. Shot list: [`docs/demo-script.md`](docs/demo-script.md).
+
+To try it without a backend or an API key, run the [frontend](#frontend): it opens on five sample invoices with canned runs, labelled as samples.
 
 ---
 
 ## Architecture
 
-```text
-Next.js (Vercel)
-  │ fetch()
-  ▼
-FastAPI (Cloud Run)
-  │
-  ▼
-ADK Agent (Gemini) ── chooses what to check and look up, within step/token/time budgets
-  │
-  ├── extract_invoice ──────────── Gemini vision extraction (printed notes returned as untrusted data)
-  ├── validate_invoice · match_po_grn · check_duplicate_invoice ── one check each
-  ├── assess_risk ──────────────── every check together → risk level, flags, can_auto_process
-  ├── get_po_details · get_grn_details · lookup_vendor_history ── read-only lookups (also over MCP)
-  ├── query_policy ─────────────── RAG over AP policies (hybrid retrieval + rerank, cited)
-  ├── request_vendor_clarification ── drafts a message to the vendor; nothing sends it
-  ├── create_human_review_task ─── writes to the review queue
-  └── tool_post_to_erp ─────────── INDEPENDENTLY re-runs every check before posting, regardless
+The model chooses what to check and explains what it found. It can't approve anything. Text on an invoice can steer a model, so everything the model touches is treated as untrusted, and nothing posts except through the coded gates.
 
-A run that finishes without posting or a review task is sent to review by code.
-This is the default, AGENT_MODE=agent. AGENT_MODE=pipeline runs the fixed extract → assess → route sequence in code.
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 320, "nodeSpacing": 36, "rankSpacing": 26, "subGraphTitleMargin": {"top": 4, "bottom": 10}}}}%%
+flowchart TB
+    subgraph U["UNTRUSTED · can be wrong, or steered by text on the invoice"]
+        ext["<b>Invoice image</b>, read by Gemini<br/>its text is data, not instructions"] --> agent["<b>Agent</b> (Gemini, Google ADK)<br/>chooses checks and lookups, explains<br/>step, token and time budgets"]
+    end
 
-Review Queue (human) ── reviewer-key login; approving posts the reviewed invoice to the ERP
+    look["Read-only lookups<br/>PO · receipt · vendor history · policy"]
+
+    subgraph C["CODED GATES · no LLM"]
+        assess["<b>assess_risk</b><br/>7 checks → risk level, flags"]
+        post["<b>tool_post_to_erp</b><br/>runs all 7 checks again"]
+        sign["<b>Signed approval</b><br/>HMAC · this exact invoice · single use"]
+        gate["<b>ERP gateway</b><br/>verifies the approval"]
+    end
+
+    subgraph H["HUMAN"]
+        queue["Review queue"]
+        person["<b>Reviewer</b><br/>signs in with a key"]
+    end
+
+    erp[("Mock ERP")]
+
+    agent <--> look
+    agent <--> assess
+    agent -->|"asks to post"| post
+    post -.->|"refused"| agent
+    agent -->|"not clean, or<br/>out of budget"| queue
+    post -->|"all 7 pass"| sign
+    queue --> person
+    person -->|"approves"| sign
+    sign --> gate
+    gate ==>|"only way in"| erp
+
+    classDef untrusted fill:#fde2e1,stroke:#b42318,color:#3b0a06
+    classDef gates fill:#d9f2e3,stroke:#1a7f4b,color:#06301b
+    classDef human fill:#dfe9fb,stroke:#2f5fb3,color:#0b1f42
+    classDef plain fill:#f1f1ef,stroke:#77756f,color:#22211f
+    class ext,agent untrusted
+    class assess,post,sign,gate gates
+    class queue,person human
+    class look,erp plain
+    style U fill:none,stroke:#b42318,stroke-width:2px,stroke-dasharray:6 4
+    style C fill:none,stroke:#1a7f4b,stroke-width:2px
+    style H fill:none,stroke:#2f5fb3,stroke-width:2px
 ```
 
-Seven deterministic checks make up `assess_risk` (the agent can also run most of them one at a time), and all of them are **re-run independently** inside `tool_post_to_erp` before any ERP write, whichever tools the agent did or didn't call:
+**Where trust changes hands**
+
+- **Untrusted to gates.** The agent can only ask. `tool_post_to_erp` ignores what the agent concluded and runs all seven checks again. If any fails it refuses, and the invoice goes to a person.
+- **Gates to ERP.** The gateway takes no "authorized" flag. It accepts only an approval signed for that exact invoice, used once, within five minutes. The agent and the model never see the signing key.
+- **Human to ERP.** A reviewer's approval replaces the automatic checks, but it goes through the same signature and gateway, and it records who approved.
+- **What the gates can't see.** They check the fields Gemini read from the image. A misread amount is checked against the invoice's own arithmetic and the purchase order, not against the paper.
+
+A run that ends without posting or creating a review task, for example because a budget ran out, is sent to review by code. All of this is the default, `AGENT_MODE=agent`. `AGENT_MODE=pipeline` runs a fixed read, assess, route sequence with no agent, through the same gates ([Agent modes](#agent-modes-and-budgets)).
+
+**The seven checks** in `assess_risk`, all run again inside `tool_post_to_erp`:
 
 1. **Field validation**: required fields, each line's qty × price, line items vs. the printed subtotal, subtotal + tax vs. the printed grand total, no negative amounts.
 2. **PO/GRN matching**: 2-way or 3-way, with the policy's 2% quantity / 1% price tolerances, under-receipt detection, and the invoice's vendor checked against the PO's.
@@ -59,14 +105,14 @@ Seven deterministic checks make up `assess_risk` (the agent can also run most of
 
 | Layer | Component |
 |---|---|
-| Frontend | Next.js (App Router, TypeScript, Tailwind) — deployed on Vercel |
-| Backend API | FastAPI — deployed on Google Cloud Run |
+| Frontend | Next.js (App Router, TypeScript, Tailwind), set up for Vercel |
+| Backend API | FastAPI, set up for Google Cloud Run |
 | Agent orchestration | Google ADK (`Agent`, tool-calling) |
 | Extraction + reasoning | Gemini (vision + text), via ADK and direct `google-genai` calls |
 | Embeddings / reranker | `BAAI/bge-base-en-v1.5` / `BAAI/bge-reranker-base` (local, free) |
 | Vector store | Chroma (local, index built at container build time) |
 | Sparse retrieval | BM25 (`rank-bm25`) |
-| Matching / validation / ERP | Pure Python — deliberately not AI (see design principle above) |
+| Matching / validation / ERP | Pure Python, deliberately not AI (see [Architecture](#architecture)) |
 | Storage | SQLite (`data/app.db`, path set by `APP_DB_PATH`): review queue, duplicate ledger and mock ERP postings, with unique constraints and one write transaction around every ERP write |
 
 ---
@@ -330,38 +376,76 @@ The first policy search loads the embedding and reranker models, so it is slow.
 
 ## Deployment
 
-**Frontend → Vercel:**
-- Import the repo, set **Root Directory** to `invoice-agent-ui`
-- Set `NEXT_PUBLIC_API_URL` to the deployed backend URL (below)
+The backend goes to Google Cloud Run, its state is copied to Cloudflare R2, and the frontend goes to Vercel. Deploy the backend first: the frontend needs its URL when it's built.
 
-**Backend → Google Cloud Run**, with secrets in Secret Manager and the SQLite state replicated to Cloudflare R2:
+Run the commands in a bash shell (Cloud Shell, Git Bash, macOS or Linux), from the repo root. PowerShell adds a line break to piped text, which would end up inside the secrets.
 
-1. **Create the R2 bucket and a token for it.** In the Cloudflare dashboard (or `wrangler r2 bucket create invoice-agent-state`), create a bucket. Under *R2 → Manage API tokens*, create a token with **Object Read & Write** on that bucket only, and note its access key ID, secret, and your account ID.
+**What it costs.** For occasional visits, close to nothing, but Google Cloud needs billing turned on, and R2 may ask for a payment method. With the settings below, Cloud Run's free tier covers about 33 hours of a running instance a month, and an instance stops within 15 minutes of its last request. Past that it is about $0.14 an hour, or roughly $100 if something kept it awake all month, so set a budget alert. The stored image is about 2 GB, up to $0.20 a month for each version you keep. (Prices checked December 2026.)
 
-2. **Put every secret in Secret Manager**, never in plain environment variables or the image:
+1. **Prepare the Google Cloud project.** Turn on the APIs, let Cloud Build build the image, and create an identity for the service that can read its own secrets and nothing else:
 
    ```bash
-   printf '%s' "your_gemini_key"         | gcloud secrets create google-api-key --data-file=-
-   printf '%s' "alice:key1,bob:key2"     | gcloud secrets create reviewer-keys --data-file=-
-   python -c "import secrets; print(secrets.token_urlsafe(48), end='')" | gcloud secrets create approval-signing-key --data-file=-
-   printf '%s' "r2_access_key_id"        | gcloud secrets create r2-access-key-id --data-file=-
-   printf '%s' "r2_secret_access_key"    | gcloud secrets create r2-secret-access-key --data-file=-
+   gcloud config set project your_project_id
+   gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com
+   PROJECT=$(gcloud config get-value project)
+   NUMBER=$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')
+   gcloud projects add-iam-policy-binding "$PROJECT" --role=roles/run.builder \
+     --member="serviceAccount:$NUMBER-compute@developer.gserviceaccount.com"
+   gcloud iam service-accounts create invoice-agent-run
    ```
 
-   Grant the Cloud Run service account `roles/secretmanager.secretAccessor` on them.
+2. **Create the R2 bucket and a token for it.** In the Cloudflare dashboard (or `wrangler r2 bucket create invoice-agent-state`), create a bucket. Under *R2 → Manage API tokens*, create a token with **Object Read & Write** on that bucket only, and note its access key ID, secret, and your account ID.
 
-3. **Deploy:**
+3. **Put every secret in Secret Manager**, never in plain environment variables or the image. This asks for each value without showing it or saving it in the shell history. `reviewer-keys` is a list like `alice:key1,bob:key2`:
+
+   ```bash
+   for name in google-api-key reviewer-keys r2-access-key-id r2-secret-access-key; do
+     read -rsp "$name: " value; echo
+     printf '%s' "$value" | gcloud secrets create "$name" --data-file=-
+   done
+   unset value
+   openssl rand -base64 48 | tr -d '\r\n' | gcloud secrets create approval-signing-key --data-file=-
+
+   for name in google-api-key reviewer-keys r2-access-key-id r2-secret-access-key approval-signing-key; do
+     gcloud secrets add-iam-policy-binding "$name" --role=roles/secretmanager.secretAccessor \
+       --member="serviceAccount:invoice-agent-run@$PROJECT.iam.gserviceaccount.com"
+   done
+   ```
+
+   For a public demo, take the Gemini key from a different project with no billing, so visitors can only use up its free quota. A key from a project with billing is charged for every call.
+
+4. **Deploy.** The first build downloads PyTorch and the models, so allow 10 to 20 minutes:
 
    ```bash
    gcloud run deploy invoice-agent-api --source . --region us-central1 --allow-unauthenticated \
-     --max-instances 1 \
+     --service-account "invoice-agent-run@$PROJECT.iam.gserviceaccount.com" \
+     --cpu 2 --memory 2Gi --no-cpu-throttling --max-instances 1 \
      --set-secrets "GOOGLE_API_KEY=google-api-key:latest,REVIEWER_KEYS=reviewer-keys:latest,APPROVAL_SIGNING_KEY=approval-signing-key:latest,R2_ACCESS_KEY_ID=r2-access-key-id:latest,R2_SECRET_ACCESS_KEY=r2-secret-access-key:latest" \
-     --set-env-vars "GEMINI_MODEL_ID=gemini-3.5-flash-lite,ALLOWED_ORIGINS=https://your-app.vercel.app,R2_ACCOUNT_ID=your_account_id,R2_BUCKET=invoice-agent-state,TRUSTED_PROXY_HOPS=1"
+     --set-env-vars "GEMINI_MODEL_ID=gemini-3.5-flash-lite,R2_ACCOUNT_ID=your_account_id,R2_BUCKET=invoice-agent-state,TRUSTED_PROXY_HOPS=1,MAX_CONCURRENT_JOBS=1"
    ```
+
+   - `--memory 2Gi`: the search models need about 1 GB. At Cloud Run's default of 512 MiB the container runs out of memory while starting.
+   - `--no-cpu-throttling`: otherwise the CPU all but stops between requests, and the copy to R2 stops with it.
+   - `MAX_CONCURRENT_JOBS=1`: one agent run makes 5 to 10 Gemini calls, and the free tier allowed 15 a minute and 500 a day when last checked. That is roughly 50 to 100 invoices a day for all visitors together.
+
+5. **Frontend on Vercel.** Import the repo, set **Root Directory** to `invoice-agent-ui`, and set `NEXT_PUBLIC_API_URL` to the Cloud Run URL, without a slash at the end. The value is built into the page, so redeploy after changing it.
+
+6. **Let the frontend call the API**, using the address Vercel gave you:
+
+   ```bash
+   gcloud run services update invoice-agent-api --region us-central1 \
+     --update-env-vars "ALLOWED_ORIGINS=https://your-app.vercel.app"
+   ```
+
+7. **Check it.** `https://<cloud-run-url>/api/health` answers `{"status":"ok"}`, slowly the first time because the instance is starting. **Live API** turns on in the site's header by itself. Run an invoice, and an `invoice-agent/` folder appears in the R2 bucket.
 
 **Why one instance.** The app's state (review queue, duplicate ledger, mock ERP, signed approvals, decisions and audit events) is one SQLite file. Its write lock is what stops double posting, and it only holds within one machine. Invoice jobs also live in the memory of the instance that started them. Hence `--max-instances 1`; scaling out would need a shared database such as Postgres and a job queue.
 
-**How state survives restarts.** With `R2_BUCKET` set, the container's entrypoint (`deploy/entrypoint.sh`) runs [Litestream](https://litestream.io): on start it restores the database from R2 (if there is a backup and no local file yet), then runs the API as its child process while streaming every change to R2 about once a second (`deploy/litestream.yml`). A restart loses at most the last second or so of writes. Without `R2_BUCKET`, the API starts on its own and its state lasts as long as the container. The image pins Litestream and checks its SHA-256.
+**How state survives restarts.** With `R2_BUCKET` set, the container's entrypoint (`deploy/entrypoint.sh`) runs [Litestream](https://litestream.io): on start it restores the database from R2 (if there is a backup and no local file yet), then runs the API as its child process while streaming every change to R2 about once a second (`deploy/litestream.yml`). A crash loses at most the last second or so of writes. On a normal stop, Cloud Run allows 10 seconds: the API gets 3 to close open streams, then Litestream makes a last copy. Without `R2_BUCKET`, the API starts on its own and its state lasts as long as the container. The image pins Litestream and checks its SHA-256.
+
+**Deploy when nobody is using it.** While a new version takes over, the old and new instances run side by side, each with its own copy of the database. Anything written to the old one after the new one has restored is lost.
+
+**Starting over.** The state is kept, so the clean sample posts once and is then, correctly, a duplicate. For an empty database, set `R2_PATH_PREFIX` to a new name with `gcloud run services update`.
 
 **Request limits.** `/api/process-invoice`, `/api/jobs` and `/api/ask-policy` spend Gemini quota, so they share a per-client limit (`RATE_LIMIT_PER_MINUTE`, default 10) and a global one (`RATE_LIMIT_GLOBAL_PER_MINUTE`, default 60), answering 429 with `Retry-After`. On Cloud Run set `TRUSTED_PROXY_HOPS=1` so the client address comes from the entry Google's front end adds to `X-Forwarded-For`, not from what the client sent. Uploads over `MAX_UPLOAD_MB` (default 10) get 413.
 

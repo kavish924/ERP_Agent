@@ -1,6 +1,9 @@
 # Litestream: stream the app's SQLite database to a Cloudflare R2 bucket and restore it
 # when a new container starts (deploy/entrypoint.sh). Values come from the environment;
 # set the R2 keys as secrets, never in this file. See README, Deployment.
+# Cloud Run allows 10 seconds to stop: 3 for the API to close (entrypoint.sh), then this.
+shutdown-sync-timeout: 4s
+
 dbs:
   - path: ${APP_DB_PATH}
     replica:

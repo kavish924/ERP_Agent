@@ -125,8 +125,12 @@ Done 2026-12-26: the agent chooses its checks and lookups, code still gates ever
 - [ ] Deploy backend to Cloud Run and frontend to Vercel; put the **live link** at the top of the README
 - [x] Stream the agent's tool calls to the UI (SSE) so the routing slip fills in live (`POST /api/jobs`, `GET /api/jobs/{id}/events`)
 - [ ] Record a 2–3 minute demo: clean auto-post, PO mismatch, duplicate, prompt injection blocked, reviewer approval
-- [ ] Add an architecture diagram (Mermaid) including trust boundaries
-- [ ] Rewrite the README top section: one-line pitch → results table → demo GIF → architecture
+- [x] Write the shot list for the demo (`docs/demo-script.md`)
+- [x] Add an architecture diagram (Mermaid) including trust boundaries
+- [x] Rewrite the README top section: one-line pitch → results table → demo → architecture
+- [ ] Put the demo GIF, video and live link in the README's Demo section (placeholders for now)
+- [x] Rehearse the deployment in Docker and correct the README's steps: memory, CPU between requests, a clean stop within Cloud Run's 10 seconds, least-privilege service account, deploy order
+- [x] The UI waits for a hosted backend that is waking up, instead of giving up after 2.5 seconds
 - [ ] Update the profile README entry with the measured numbers
 
 **Exit gate:** a recruiter can see results, a live demo and a video within 30 seconds of opening the repo.

@@ -24,3 +24,11 @@ data/*.tmp
 data/app.db
 data/app.db-wal
 data/app.db-shm
+
+# Tool caches, and files the API does not need
+.mypy_cache/
+.ruff_cache/
+.vscode/
+.impeccable/
+.github/
+docs/

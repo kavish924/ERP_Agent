@@ -7,7 +7,9 @@ set -e
 
 export APP_DB_PATH="${APP_DB_PATH:-/app/data/state/app.db}"
 export R2_PATH_PREFIX="${R2_PATH_PREFIX:-invoice-agent}"
-APP="uvicorn api_server:app --host 0.0.0.0 --port ${PORT:-8080}"
+# Cloud Run kills the container 10 seconds after asking it to stop. Without a limit, uvicorn
+# waits for open event streams until then and Litestream never gets to its final sync.
+APP="uvicorn api_server:app --host 0.0.0.0 --port ${PORT:-8080} --timeout-graceful-shutdown 3"
 
 if [ -n "$R2_BUCKET" ] || [ -n "$LITESTREAM_CONFIG" ]; then
     CONFIG="${LITESTREAM_CONFIG:-/app/deploy/litestream.yml}"
