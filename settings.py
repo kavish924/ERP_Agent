@@ -3,10 +3,20 @@
 import os
 
 from dotenv import load_dotenv
+from google.genai import types
 
 load_dotenv()
 
 DEFAULT_GEMINI_MODEL_ID = "gemini-3.5-flash-lite"
+
+
+def gemini_retry_options() -> types.HttpRetryOptions:
+    """Gemini often answers 503 "high demand" for a few seconds, and the SDK doesn't retry
+    unless told to. Repeating the one failed call is safe: a run that starts over could
+    find its own posting. Not 429: the quota needs a minute, so the caller says so."""
+    return types.HttpRetryOptions(
+        attempts=4, initial_delay=2, max_delay=20, http_status_codes=[408, 500, 502, 503, 504]
+    )
 
 
 def gemini_model_id() -> str:

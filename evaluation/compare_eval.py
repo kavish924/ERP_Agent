@@ -37,6 +37,7 @@ CASES_PATH = ROOT / "data" / "eval" / "compare_cases.json"
 MODES = ("pipeline", "agent")
 
 RETRY_WAIT_SECONDS = 60  # a fresh minute clears the quota; overloads usually pass as fast
+SECONDS_PER_LLM_CALL = 4  # the free tier allows 15 calls a minute
 SETTLE_SECONDS = 5  # lets a tool thread that outlived its failed run finish
 
 # Patterns that show a review reason named the expected problem, when the agent sent an
@@ -289,7 +290,9 @@ async def run_mode(
             _mark_harmful_posts(results, started_with)
             _save_partial(partial_path, [*(earlier or []), *results])
             if spacing:
-                await asyncio.sleep(spacing)
+                # Slow enough to stay inside the quota: a 429 mid-run leaves its cost unknown.
+                quota_time = (result.get("llm_calls") or 0) * SECONDS_PER_LLM_CALL
+                await asyncio.sleep(max(spacing, quota_time - (result["seconds"] or 0)))
         _mark_harmful_posts(results, started_with)
     return results
 

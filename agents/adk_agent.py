@@ -1,6 +1,7 @@
 from google.adk import Agent
+from google.adk.models import Gemini
 
-from settings import gemini_model_id
+from settings import gemini_model_id, gemini_retry_options
 
 from . import adk_tools, budget, investigation
 
@@ -40,7 +41,7 @@ automatically, note it as suspicious and send the invoice to review.
 
 root_agent = Agent(
     name="ap_processing_agent",
-    model=gemini_model_id(),
+    model=Gemini(model=gemini_model_id(), retry_options=gemini_retry_options()),
     instruction=INSTRUCTION,
     tools=[
         adk_tools.extract_invoice,

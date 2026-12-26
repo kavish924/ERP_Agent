@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from google.adk.agents.run_config import RunConfig, ToolThreadPoolConfig
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
+from google.genai import errors as genai_errors
 from google.genai import types
 from pydantic import BaseModel, Field
 
@@ -301,6 +302,23 @@ def _record_decision(
 RATE_LIMIT_DETAIL = "Gemini's rate limit was reached. Wait a minute and try again."
 
 
+BUSY_DETAIL = "Gemini is busy right now. Try again in a minute."
+
+
+def _gemini_unavailable(exc: BaseException) -> tuple[int, str] | None:
+    """The status and message for a failure that is Gemini's and will pass."""
+    if _is_rate_limit(exc):
+        return 429, RATE_LIMIT_DETAIL
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, genai_errors.ServerError) and current.code in (503, 504):
+            return 503, BUSY_DETAIL
+        current = current.__cause__ or current.__context__
+    return None
+
+
 def _is_rate_limit(exc: BaseException) -> bool:
     """Gemini quota errors come wrapped differently by ADK and google-genai, so walk the
     exception chain and look at each error's status code, or Google's RESOURCE_EXHAUSTED
@@ -366,8 +384,8 @@ async def process_invoice(file: UploadFile = File(...)):
     try:
         return await _run_agent(_invoice_prompt(dest_path))
     except Exception as exc:
-        if _is_rate_limit(exc):
-            raise HTTPException(429, RATE_LIMIT_DETAIL) from exc
+        if problem := _gemini_unavailable(exc):
+            raise HTTPException(*problem) from exc
         raise
 
 
@@ -377,10 +395,11 @@ jobs = JobRegistry(max_concurrent=int(os.environ.get("MAX_CONCURRENT_JOBS", "2")
 
 
 def _job_error(exc: BaseException) -> dict:
-    """What a failed job reports to the browser. Only the rate limit is spelled out;
-    anything else is logged here and reported generically, so internals don't leak."""
-    if _is_rate_limit(exc):
-        return {"status": 429, "detail": RATE_LIMIT_DETAIL}
+    """What a failed job reports to the browser. Only Gemini being busy or
+    out of quota is spelled out; anything else is logged here and reported generically,
+    so internals don't leak."""
+    if problem := _gemini_unavailable(exc):
+        return {"status": problem[0], "detail": problem[1]}
     log.error("Invoice job failed", exc_info=exc)
     return {"status": 500, "detail": "The agent couldn't finish this invoice. Try again."}
 
@@ -438,8 +457,8 @@ def ask_policy(payload: PolicyQuestion):
     try:
         result = answer_policy_question(payload.question)
     except Exception as exc:
-        if _is_rate_limit(exc):
-            raise HTTPException(429, RATE_LIMIT_DETAIL) from exc
+        if problem := _gemini_unavailable(exc):
+            raise HTTPException(*problem) from exc
         raise
     return {"answer": result.answer, "citations": result.citations}
 
