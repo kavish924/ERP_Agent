@@ -16,6 +16,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 
 import api_server
 from agents import adk_tools
+from erp import approvals
 from erp.erp_gateway import post_invoice_to_erp, posting_guard
 from observability import decisions, tracing
 from observability.tracing import run_span
@@ -234,7 +235,7 @@ def test_a_refusal_inside_the_posting_guard_survives_its_rollback(monkeypatch, i
     def assess_then_someone_else_posts(inv):
         result = real_assess(inv)
         with posting_guard():
-            post_invoice_to_erp(invoice, authorized=True)
+            post_invoice_to_erp(invoice, approvals.issue(invoice, "auto_post", "policy:test"))
             from risk.duplicate_check import record_processed
 
             record_processed(invoice)
@@ -248,8 +249,8 @@ def test_a_refusal_inside_the_posting_guard_survives_its_rollback(monkeypatch, i
 
 def test_an_unauthorized_erp_write_is_recorded():
     with run_span("invoice.process"), pytest.raises(PermissionError):
-        post_invoice_to_erp(_clean_invoice(invoice_number="INV-OBS-AUTH"), authorized=False)
-    assert _refusals() == [("erp_gateway", "not_authorized")]
+        post_invoice_to_erp(_clean_invoice(invoice_number="INV-OBS-AUTH"), None)
+    assert _refusals() == [("erp_gateway", "missing_approval")]
 
 
 def test_review_decisions_and_a_second_approval_are_audited(monkeypatch, tmp_path):

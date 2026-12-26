@@ -99,6 +99,7 @@ def approve_task(task_id: str, reviewer: str) -> dict:
     invoice, record it in the duplicate ledger, and mark the task approved, all in one
     transaction. If the post fails, the task stays pending."""
     # Imported here so the queue module stays light for callers that only read it.
+    from erp import approvals
     from erp.erp_gateway import post_invoice_to_erp, posting_guard
     from extraction.schema import ExtractedInvoice
     from risk.duplicate_check import record_processed
@@ -116,11 +117,19 @@ def approve_task(task_id: str, reviewer: str) -> dict:
                 )
 
             invoice = ExtractedInvoice.model_validate(json.loads(row["invoice_json"]))
-            erp_result = post_invoice_to_erp(invoice, authorized=True)
+            approval = approvals.issue(invoice, "human_approval", f"reviewer:{reviewer}")
+            erp_result = post_invoice_to_erp(invoice, approval)
             record_processed(invoice)
             _decide(conn, task_id, "approved", reviewer, erp_id=erp_result["erp_id"])
     log_event("review", "approved", task_id=task_id, reviewer=reviewer, erp_id=erp_result["erp_id"])
-    queue_event("review", "approved", task_id=task_id, reviewer=reviewer, erp_id=erp_result["erp_id"])
+    queue_event(
+        "review",
+        "approved",
+        task_id=task_id,
+        reviewer=reviewer,
+        erp_id=erp_result["erp_id"],
+        approval_id=approval.approval_id,
+    )
     return {
         "status": "approved",
         "erp_id": erp_result["erp_id"],

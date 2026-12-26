@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api_server
-from erp import mock_erp
+from erp import approvals, mock_erp
 from erp.erp_gateway import post_invoice_to_erp, posting_guard
 from extraction.schema import ExtractedInvoice, InvoiceLine
 from review import review_queue
@@ -62,7 +62,7 @@ def test_failure_inside_the_guard_rolls_back_the_erp_write():
     invoice = _invoice("INV-ROLLBACK")
     with pytest.raises(RuntimeError):
         with posting_guard():
-            post_invoice_to_erp(invoice, authorized=True)
+            post_invoice_to_erp(invoice, approvals.issue(invoice, "auto_post", "policy:test"))
             raise RuntimeError("crash between posting and recording")
     assert mock_erp.get_posted_count() == 0
     assert not duplicate_check.check_duplicate(invoice)
@@ -93,7 +93,7 @@ def test_two_reviewers_approving_at_once_post_exactly_once():
 def test_failed_approval_leaves_the_task_pending(monkeypatch):
     task_id = review_queue.create_review_task(_invoice("INV-ERP-DOWN"), "mismatch")
 
-    def erp_down(invoice, authorized):
+    def erp_down(invoice, approval):
         raise ConnectionError("ERP unavailable")
 
     monkeypatch.setattr("erp.erp_gateway.post_invoice_to_erp", erp_down)
@@ -106,11 +106,12 @@ def test_failed_approval_leaves_the_task_pending(monkeypatch):
 
 _POST_FROM_ANOTHER_PROCESS = """
 import json, sys
+from erp import approvals
 from erp.erp_gateway import post_invoice_to_erp
 from extraction.schema import ExtractedInvoice
 inv = ExtractedInvoice(vendor_name="Acme", invoice_number="INV-MULTI", subtotal=100.0, tax_total=10.0,
                        grand_total=110.0, extraction_model="test", source_document_hash="h")
-print(json.dumps(post_invoice_to_erp(inv, authorized=True)))
+print(json.dumps(post_invoice_to_erp(inv, approvals.issue(inv, "auto_post", "policy:test"))))
 """
 
 
@@ -228,10 +229,15 @@ def test_json_state_from_before_sqlite_is_imported_once(monkeypatch, tmp_path):
     assert duplicate_check.check_duplicate(old)
     assert [t["task_id"] for t in review_queue.get_pending_tasks()] == ["REVIEW-old00001"]
     # Posting the old invoice again returns the old ERP record instead of a new one.
-    again = post_invoice_to_erp(old, authorized=True)
+    again = post_invoice_to_erp(old, approvals.issue(old, "auto_post", "policy:test"))
     assert again == {**again, "erp_id": "MOCK-000007", "duplicate_write_prevented": True}
     # A new posting continues the old numbering.
-    assert post_invoice_to_erp(_invoice("INV-NEW"), authorized=True)["erp_id"] == "MOCK-000008"
+    assert (
+        post_invoice_to_erp(
+            _invoice("INV-NEW"), approvals.issue(_invoice("INV-NEW"), "auto_post", "policy:test")
+        )["erp_id"]
+        == "MOCK-000008"
+    )
     # The old task can still be approved from the invoice stored with it.
     assert review_queue.approve_task("REVIEW-old00001", "alice")["status"] == "approved"
 
@@ -290,7 +296,7 @@ def test_auto_post_refuses_an_invoice_posted_while_it_was_assessed(monkeypatch, 
     def assess_then_someone_else_posts(inv):
         result = real_assess(inv)
         with posting_guard():
-            post_invoice_to_erp(invoice, authorized=True)
+            post_invoice_to_erp(invoice, approvals.issue(invoice, "auto_post", "policy:test"))
             duplicate_check.record_processed(invoice)
         return result
 

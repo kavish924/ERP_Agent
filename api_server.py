@@ -3,7 +3,6 @@ import json
 import logging
 import os
 import secrets
-import shutil
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -12,14 +11,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from google.adk.agents.run_config import RunConfig, ToolThreadPoolConfig
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.genai import types
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 load_dotenv()
 
@@ -33,6 +32,7 @@ from jobs import JobRegistry
 from observability import decisions
 from observability.tracing import add_usage, async_run_span, log_event, run_span
 from rag.policy_qa import answer_policy_question
+from rate_limit import limit_gemini_calls
 from review.review_queue import ReviewError, approve_task, get_pending_tasks, reject_task
 from settings import gemini_model_id
 
@@ -77,11 +77,35 @@ def _allowed_origins() -> list[str]:
     return [o.strip().rstrip("/") for o in raw.split(",") if o.strip()]
 
 
+def max_upload_bytes() -> int:
+    """MAX_UPLOAD_MB in .env, default 10. Invoice images are far smaller."""
+    return int(float(os.environ.get("MAX_UPLOAD_MB", "10")) * 1024 * 1024)
+
+
+UPLOAD_TOO_LARGE = "The file is too large. Upload an invoice image under {mb:g} MB."
+UPLOAD_PATHS = {"/api/process-invoice", "/api/jobs"}
+
+
+@app.middleware("http")
+async def reject_large_uploads(request: Request, call_next):
+    """Refuse an oversized upload from its Content-Length before the body is read. A
+    body sent without one (chunked) is capped while it's saved, in _save_upload."""
+    if request.method == "POST" and request.url.path in UPLOAD_PATHS:
+        length = request.headers.get("content-length")
+        limit = max_upload_bytes()
+        # Allow a little for the multipart envelope around the file itself.
+        if length and length.isdigit() and int(length) > limit + 64 * 1024:
+            return JSONResponse({"detail": UPLOAD_TOO_LARGE.format(mb=limit / 1024 / 1024)}, status_code=413)
+    return await call_next(request)
+
+
+# Registered before CORS so CORS wraps it: a 413 still reaches the browser with CORS headers.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_allowed_origins(),
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type", "X-Reviewer-Key"],
+    expose_headers=["Retry-After"],
 )
 
 APP_NAME = "invoice_agent_app"
@@ -228,8 +252,21 @@ def _safe_upload_path(client_filename: str | None) -> Path:
 
 def _save_upload(file: UploadFile) -> Path:
     dest_path = _safe_upload_path(file.filename)
-    with open(dest_path, "wb") as f:
-        shutil.copyfileobj(file.file, f)
+    limit = max_upload_bytes()
+    written = 0
+    try:
+        with open(dest_path, "wb") as f:
+            while chunk := file.file.read(1024 * 1024):
+                written += len(chunk)
+                if written > limit:
+                    raise HTTPException(413, UPLOAD_TOO_LARGE.format(mb=limit / 1024 / 1024))
+                f.write(chunk)
+    except BaseException:
+        dest_path.unlink(missing_ok=True)
+        raise
+    if written == 0:
+        dest_path.unlink(missing_ok=True)
+        raise HTTPException(400, "The uploaded file is empty.")
     return dest_path
 
 
@@ -237,7 +274,7 @@ def _invoice_prompt(path: Path) -> str:
     return f"Process the invoice at {path.as_posix()}"
 
 
-@app.post("/api/process-invoice")
+@app.post("/api/process-invoice", dependencies=[Depends(limit_gemini_calls)])
 async def process_invoice(file: UploadFile = File(...)):
     """Runs the agent and answers when it's done. The UI uses /api/jobs instead."""
     dest_path = _save_upload(file)
@@ -263,7 +300,7 @@ def _job_error(exc: BaseException) -> dict:
     return {"status": 500, "detail": "The agent couldn't finish this invoice. Try again."}
 
 
-@app.post("/api/jobs", status_code=202)
+@app.post("/api/jobs", status_code=202, dependencies=[Depends(limit_gemini_calls)])
 async def start_job(file: UploadFile = File(...)):
     """Starts processing an invoice and answers at once with the job's id. Follow it at
     /api/jobs/{job_id}/events (live) or /api/jobs/{job_id} (polling)."""
@@ -308,10 +345,10 @@ async def job_events(job_id: str):
 
 
 class PolicyQuestion(BaseModel):
-    question: str
+    question: str = Field(min_length=1, max_length=1000)
 
 
-@app.post("/api/ask-policy")
+@app.post("/api/ask-policy", dependencies=[Depends(limit_gemini_calls)])
 def ask_policy(payload: PolicyQuestion):
     try:
         result = answer_policy_question(payload.question)

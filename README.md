@@ -231,22 +231,38 @@ The injection invoice. The assessment span shows the flags and the `injection_sc
 - Import the repo, set **Root Directory** to `invoice-agent-ui`
 - Set `NEXT_PUBLIC_API_URL` to the deployed backend URL (below)
 
-**Backend → Google Cloud Run:**
-```bash
-cd erp_agent
-gcloud run deploy invoice-agent-api --source . --region us-central1 --allow-unauthenticated
-# "^;^" switches the separator to ";" because REVIEWER_KEYS itself contains commas.
-gcloud run services update invoice-agent-api --region us-central1 \
-  --set-env-vars "^;^GOOGLE_API_KEY=your_key;GEMINI_MODEL_ID=gemini-3.5-flash-lite;REVIEWER_KEYS=alice:key1,bob:key2;ALLOWED_ORIGINS=https://your-app.vercel.app"
-```
+**Backend → Google Cloud Run**, with secrets in Secret Manager and the SQLite state replicated to Cloudflare R2:
 
-For anything beyond a demo, put `GOOGLE_API_KEY` and `REVIEWER_KEYS` in Secret Manager (`--set-secrets`) rather than plain environment variables.
+1. **Create the R2 bucket and a token for it.** In the Cloudflare dashboard (or `wrangler r2 bucket create invoice-agent-state`), create a bucket. Under *R2 → Manage API tokens*, create a token with **Object Read & Write** on that bucket only, and note its access key ID, secret, and your account ID.
 
-The `Dockerfile` installs CPU-only PyTorch, then builds the RAG index and downloads the embedding and reranker models into the image (`RUN python build_index.py`), since Cloud Run has no persistent local disk between instances.
+2. **Put every secret in Secret Manager**, never in plain environment variables or the image:
 
-Data that the app writes at runtime (review queue, duplicate ledger, mock ERP) lives in a SQLite file (`APP_DB_PATH`), so on Cloud Run it resets when an instance restarts. That's fine for a demo; a real deployment would move it to a shared database.
+   ```bash
+   printf '%s' "your_gemini_key"         | gcloud secrets create google-api-key --data-file=-
+   printf '%s' "alice:key1,bob:key2"     | gcloud secrets create reviewer-keys --data-file=-
+   python -c "import secrets; print(secrets.token_urlsafe(48), end='')" | gcloud secrets create approval-signing-key --data-file=-
+   printf '%s' "r2_access_key_id"        | gcloud secrets create r2-access-key-id --data-file=-
+   printf '%s' "r2_secret_access_key"    | gcloud secrets create r2-secret-access-key --data-file=-
+   ```
 
-Invoice jobs live in the memory of the instance that started them, so the event stream must reach the same instance: deploy with `--max-instances 1` or `--session-affinity`. To bake different models into the image, pass `--build-arg EMBEDDING_MODEL_ID=... --build-arg RERANKER_MODEL_ID=...` to `docker build`.
+   Grant the Cloud Run service account `roles/secretmanager.secretAccessor` on them.
+
+3. **Deploy:**
+
+   ```bash
+   gcloud run deploy invoice-agent-api --source . --region us-central1 --allow-unauthenticated \
+     --max-instances 1 \
+     --set-secrets "GOOGLE_API_KEY=google-api-key:latest,REVIEWER_KEYS=reviewer-keys:latest,APPROVAL_SIGNING_KEY=approval-signing-key:latest,R2_ACCESS_KEY_ID=r2-access-key-id:latest,R2_SECRET_ACCESS_KEY=r2-secret-access-key:latest" \
+     --set-env-vars "GEMINI_MODEL_ID=gemini-3.5-flash-lite,ALLOWED_ORIGINS=https://your-app.vercel.app,R2_ACCOUNT_ID=your_account_id,R2_BUCKET=invoice-agent-state,TRUSTED_PROXY_HOPS=1"
+   ```
+
+**Why one instance.** The app's state (review queue, duplicate ledger, mock ERP, signed approvals, decisions and audit events) is one SQLite file. Its write lock is what stops double posting, and it only holds within one machine. Invoice jobs also live in the memory of the instance that started them. Hence `--max-instances 1`; scaling out would need a shared database such as Postgres and a job queue.
+
+**How state survives restarts.** With `R2_BUCKET` set, the container's entrypoint (`deploy/entrypoint.sh`) runs [Litestream](https://litestream.io): on start it restores the database from R2 (if there is a backup and no local file yet), then runs the API as its child process while streaming every change to R2 about once a second (`deploy/litestream.yml`). A restart loses at most the last second or so of writes. Without `R2_BUCKET`, the API starts on its own and its state lasts as long as the container. The image pins Litestream and checks its SHA-256.
+
+**Request limits.** `/api/process-invoice`, `/api/jobs` and `/api/ask-policy` spend Gemini quota, so they share a per-client limit (`RATE_LIMIT_PER_MINUTE`, default 10) and a global one (`RATE_LIMIT_GLOBAL_PER_MINUTE`, default 60), answering 429 with `Retry-After`. On Cloud Run set `TRUSTED_PROXY_HOPS=1` so the client address comes from the entry Google's front end adds to `X-Forwarded-For`, not from what the client sent. Uploads over `MAX_UPLOAD_MB` (default 10) get 413.
+
+The `Dockerfile` installs CPU-only PyTorch, then builds the RAG index and downloads the embedding and reranker models into the image (`RUN python build_index.py`), so new instances don't fetch them. To bake different models in, pass `--build-arg EMBEDDING_MODEL_ID=... --build-arg RERANKER_MODEL_ID=...` to `docker build`.
 
 ---
 
@@ -265,6 +281,9 @@ Other guardrails:
 - **Uploads get server-chosen names**, so a client filename like `../../agents/x.png` can't write outside the upload folder.
 - **Human approvals are authenticated.** The review endpoints need a reviewer key; each decision records who made it and when, and a task can only be decided once.
 - **No double posting.** Re-check, post and record happen under one lock, and the mock ERP's idempotency key survives restarts.
+- **The ERP gateway accepts only signed approvals.** There is no `authorized` flag to set. Each write needs an approval record signed with HMAC-SHA256 under `APPROVAL_SIGNING_KEY`, bound to the exact invoice content, naming who approved it (the auto-process policy after its re-check, or a reviewer), at most `APPROVAL_MAX_AGE_SECONDS` old (default 300) and usable once. A forged, edited, expired, reused or unlogged approval, or one for a changed invoice, is refused and audited (`erp/approvals.py`, `tests/test_approvals.py`). In this single service the issuer and gateway share the key; a production gateway would be a separate service.
+- **Audit records can't be rewritten.** Approvals, refusals, review decisions, run decisions and ERP postings are append-only: database triggers refuse UPDATE and DELETE on those tables.
+- **Gemini-spending endpoints are rate-limited and uploads are capped** (see Deployment).
 
 ---
 
@@ -311,8 +330,8 @@ Documented deliberately — real findings from building this system, not gaps to
 
 - **Gemini's free-tier rate limits are aggressive and multi-dimensional** — both a per-minute cap (as low as 15 RPM on `gemini-3.5-flash-lite`) and a separate per-day cap were hit during development, sometimes within a single evening of iterative testing. The agent eval includes deliberate spacing and retry-on-429 logic to work around this, which is why a full run takes several minutes rather than seconds.
 - **Gemini model availability is a moving target.** Multiple model IDs became unavailable, deprecated for new accounts, or hit quota within the same evening (`gemini-3.6-flash` daily exhaustion, `gemini-2.5-flash-lite` deprecated for new accounts, an ADK-internal auto-redirect that silently substituted a paid-only model when a soon-to-be-deprecated ID was requested). Always verify current model availability at `ai.google.dev/gemini-api/docs/rate-limits` before assuming a model name from documentation or a prior session is still valid.
-- **ERP gateway trust boundary**: `authorized=True` comes from either `adk_tools.py`'s own independent re-check or a reviewer's approval (which records the reviewer and time on the task). It isn't verified against a separately signed approval record. That's the concrete next hardening step for a production system.
-- **One database file, one machine.** The SQLite write lock that stops double posting holds across server processes on the same machine. Several machines (e.g. Cloud Run scaling out) need a shared database such as Postgres, and Cloud Run's filesystem doesn't survive restarts, so the queue and ledger reset there until that move is made.
+- **Approval signing key is shared within one service.** The signed approval record stops any code path from simply claiming authorisation, but the code that issues approvals and the gateway that checks them run in the same process with the same key. A production ERP gateway would be its own service, verifying with a key the agent's process doesn't hold.
+- **One database file, one machine.** The SQLite write lock that stops double posting holds across server processes on the same machine, so the deployment runs a single Cloud Run instance. Litestream keeps the file across restarts by replicating it to R2 about once a second, so a crash can lose the last second of writes. Scaling out would need a shared database such as Postgres.
 - **Invoice jobs are held in one process's memory.** The live stream needs the request to reach the instance running the job, and a restart drops unfinished jobs. A queue such as Cloud Tasks or Redis would lift both.
 - **Reviewer keys are shared secrets**, not real user accounts: fine for a demo, but a production system would use SSO.
 - **PO/GRN data is inherently internal-only** — no public dataset exists, so `matching/mock_data.py` uses realistic mock fixtures by necessity, not as a shortcut.
@@ -331,7 +350,7 @@ Documented deliberately — real findings from building this system, not gaps to
 
 ## Future work
 
-- Replace the ERP gateway's boolean trust boundary with a signed/logged approval record.
+- Run the ERP gateway as a separate service that verifies approvals with a key the agent's process doesn't hold (or asymmetric signatures per approver).
 - Record a short demo video walking through the auto-process, mismatch, duplicate, and injection cases live.
 
 ---

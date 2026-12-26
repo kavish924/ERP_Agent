@@ -1,5 +1,6 @@
 import pytest
 
+import rate_limit
 from agents import adk_tools
 from storage import db
 
@@ -14,6 +15,7 @@ def isolated_data(tmp_path, monkeypatch):
     uploads.mkdir()
     monkeypatch.setattr(adk_tools, "ALLOWED_IMAGE_DIRS", [uploads])
     adk_tools._EXTRACTION_CACHE.clear()
+    rate_limit.limiter.reset()
     return tmp_path
 
 

@@ -7,7 +7,8 @@ from observability.tracing import log_event, record_refusal, tracer
 from storage import db
 from storage.money import format_cents, to_cents
 
-from . import mock_erp
+from . import approvals, mock_erp
+from .approvals import Approval, ApprovalError
 
 # Kept so two threads in one process queue up here rather than both waiting on SQLite's
 # busy timeout. The real guarantee comes from the database transaction in posting_guard().
@@ -35,17 +36,32 @@ def compute_idempotency_key(invoice: ExtractedInvoice) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
-def post_invoice_to_erp(invoice: ExtractedInvoice, authorized: bool) -> dict:
-    if not authorized:
-        record_refusal("erp_gateway", "not_authorized", invoice_number=invoice.invoice_number)
-        raise PermissionError("ERP write attempted without approval — refused")
-
+def post_invoice_to_erp(invoice: ExtractedInvoice, approval: Approval | None) -> dict:
+    """Post an invoice to the ERP. The only accepted authorisation is a signed approval
+    for exactly this invoice (erp/approvals.py); anything else is refused and audited."""
     idempotency_key = compute_idempotency_key(invoice)
     with tracer.start_as_current_span(
         "erp.post", attributes={"erp.idempotency_key": idempotency_key[:12]}
     ) as span:
         with posting_guard():
-            result = mock_erp.post_invoice(idempotency_key, invoice.model_dump(mode="json"))
+            # Verified inside the guard, so two requests can't both spend one approval.
+            try:
+                approvals.verify(approval, invoice)
+            except ApprovalError as exc:
+                record_refusal(
+                    "erp_gateway",
+                    exc.reason,
+                    invoice_number=invoice.invoice_number,
+                    approval_id=approval.approval_id if approval else None,
+                )
+                raise
+            assert approval is not None
+            span.set_attributes(
+                {"erp.approval_id": approval.approval_id, "erp.approval.decision": approval.decision}
+            )
+            result = mock_erp.post_invoice(
+                idempotency_key, invoice.model_dump(mode="json"), approval_id=approval.approval_id
+            )
         span.set_attributes(
             {"erp.id": result["erp_id"], "erp.duplicate_write_prevented": result["duplicate_write_prevented"]}
         )

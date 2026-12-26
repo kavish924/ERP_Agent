@@ -1,0 +1,15 @@
+# Litestream: stream the app's SQLite database to a Cloudflare R2 bucket and restore it
+# when a new container starts (deploy/entrypoint.sh). Values come from the environment;
+# set the R2 keys as secrets, never in this file. See README, Deployment.
+dbs:
+  - path: ${APP_DB_PATH}
+    replica:
+      type: s3
+      bucket: ${R2_BUCKET}
+      path: ${R2_PATH_PREFIX}
+      endpoint: https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com
+      region: auto
+      access-key-id: ${R2_ACCESS_KEY_ID}
+      secret-access-key: ${R2_SECRET_ACCESS_KEY}
+      # Ship changes to R2 every second, so a restart loses at most about a second of writes.
+      sync-interval: 1s

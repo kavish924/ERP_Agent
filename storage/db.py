@@ -67,6 +67,19 @@ CREATE TABLE IF NOT EXISTS erp_postings (
     erp_id          TEXT NOT NULL UNIQUE,
     invoice_json    TEXT NOT NULL,
     posted_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    -- approval_id (the signed approval that authorised the write) is added by _migrate.
+);
+
+-- Signed approvals (erp/approvals.py): the only thing the ERP gateway accepts as
+-- authorisation for a write. One row per approval issued, whether or not it was used.
+CREATE TABLE IF NOT EXISTS approvals (
+    approval_id     TEXT PRIMARY KEY,
+    invoice_hash    TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    decision        TEXT NOT NULL CHECK (decision IN ('auto_post', 'human_approval')),
+    approver        TEXT NOT NULL,
+    issued_at       TEXT NOT NULL,
+    signature       TEXT NOT NULL
 );
 
 -- Observability (observability/decisions.py). Append-only: the code only inserts.
@@ -103,6 +116,20 @@ CREATE TABLE IF NOT EXISTS audit_events (
 );
 CREATE INDEX IF NOT EXISTS audit_events_created ON audit_events (created_at);
 """
+
+# Records that must never change once written. The database refuses UPDATE and DELETE on
+# them, so a bug or a compromised code path can't quietly rewrite history.
+APPEND_ONLY_TABLES = ("approvals", "audit_events", "decisions", "erp_postings")
+
+APPEND_ONLY_TRIGGERS = "".join(
+    f"""
+CREATE TRIGGER IF NOT EXISTS {table}_no_update BEFORE UPDATE ON {table}
+BEGIN SELECT RAISE(ABORT, '{table} is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS {table}_no_delete BEFORE DELETE ON {table}
+BEGIN SELECT RAISE(ABORT, '{table} is append-only'); END;
+"""
+    for table in APPEND_ONLY_TABLES
+)
 
 log = logging.getLogger(__name__)
 
@@ -147,11 +174,27 @@ def _create_schema(conn: sqlite3.Connection) -> None:
             if conn.execute("PRAGMA journal_mode").fetchone()[0].lower() != "wal":
                 conn.execute("PRAGMA journal_mode = WAL")
             conn.executescript(SCHEMA)
+            _migrate(conn)
+            conn.executescript(APPEND_ONLY_TRIGGERS)
             return
         except sqlite3.OperationalError as exc:
             if "locked" not in str(exc) or time.monotonic() >= deadline:
                 raise
             time.sleep(0.05)
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Columns added after a table first shipped. CREATE TABLE IF NOT EXISTS leaves an
+    existing table as it was, so they're added here."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(erp_postings)")}
+    if "approval_id" not in columns:
+        try:
+            conn.execute("ALTER TABLE erp_postings ADD COLUMN approval_id TEXT")
+        except sqlite3.OperationalError as exc:  # another process added it first
+            if "duplicate column" not in str(exc):
+                raise
+    # One posting per approval: an approval can't authorise two writes.
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS erp_postings_approval ON erp_postings (approval_id)")
 
 
 # --- one-time import of the JSON files this database replaced -----------------------
