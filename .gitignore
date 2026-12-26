@@ -36,3 +36,6 @@ invoice-agent-ui/tsconfig.tsbuildinfo
 data/app.db
 data/app.db-wal
 data/app.db-shm
+
+# Cases saved while a comparison eval is still running
+evaluation/results/.partial-*
